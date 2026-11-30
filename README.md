@@ -373,11 +373,55 @@ python scripts/batch_cv_test.py
 
 Output default: `results/cv_clairic_clef_results.xlsx`
 
+## Daily capacity (Neurons) — berapa PDF/hari?
+
+Cloudflare Workers AI free tier: **10.000 Neurons / hari** (reset **00:00 UTC** ≈ **07:00 WIB**).  
+Di atas itu butuh **Workers Paid** ($0.011 / 1.000 Neurons).  
+Sumber harga: [Workers AI pricing](https://developers.cloudflare.com/workers-ai/platform/pricing/).
+
+### Tarif model (ringkas)
+
+| Model | Neurons |
+|-------|---------|
+| `clairic` | **9.091 / 1M input** (promo); **21.818 / 1M** sejak **1 Dec 2026** |
+| `clairic-flash` | **9.091 / 1M input tokens** (tetap) |
+| `clef` | **21.818 / 1M input tokens** |
+| `clef-flash` | **3.455 / 1M input tokens** |
+| `@cf/zai-org/glm-4.7-flash` (saran panjang) | **5.500 / 1M input** + **36.400 / 1M output** |
+
+Clairic **tidak** charge output tokens; yang mahal biasanya **banyak pass** (tiap field `text` bisa 1 pass, state/image dihitung ulang).
+
+### Hasil ukur nyata (4 CV 1 halaman di project ini)
+
+Rata-rata Clairic `input_tokens` ≈ **289.000 / PDF** (schema CV penuh, ~150–256 passes)  
+→ ≈ **2.600 Neurons / PDF** (tarif promo 9.091/M) atau ≈ **6.300 Neurons / PDF** (tarif penuh 21.818/M).
+
+| Pipeline (estimasi / PDF 1 halaman) | ≈ Neurons (promo Clairic) | ≈ PDF / hari free | ≈ PDF / hari (Clairic full price) |
+|-------------------------------------|---------------------------|-------------------|----------------------------------|
+| **OCR saja** (`/ocr`, schema CV) | ~2.600 | **~3–4** | **~1–2** |
+| **HR analyze** Clairic + Clef + explain pendek | ~2.900–3.100 | **~3** | **~1** |
+| **HR analyze + saran panjang** (GLM 2–4k tokens) | ~3.000–3.200 | **~3** | **~1** |
+| **`/general`** extract lebih ringan + Clef + **saran panjang** | ~800–1.200 | **~8–12** | **~4–6** |
+| Teks saja `/general/text` (tanpa file/Clairic) + Clef + saran panjang | ~150–400 | **puluhan–ratusan** | sama (tanpa Clairic) |
+
+**Intinya:** bottleneck terbesar = **Clairic extract CV schema penuh**, bukan saran panjang.  
+Long-form GLM (~100 Neurons untuk ~3k in + 2.5k out) relatif murah dibanding 1x OCR CV.
+
+> Angka di atas **estimasi**. PDF multi-halaman, gambar besar, schema field lebih banyak, atau `max_tokens` sangat tinggi akan menaikkan konsumsi. Pantau di [Workers AI dashboard](https://dash.cloudflare.com/).
+
+### Tips hemat kuota
+
+1. Eksperimen pakai `CLAIRIC_MODEL=clairic-flash` dan `CLEF_MODEL=clef-flash` di `.env`.
+2. Untuk saran panjang dari teks yang sudah ada → `/api/v1/general/text` (hindari re-OCR).
+3. Set `explain=false` di HR analyze kalau tidak butuh narasi.
+4. Kurangi field extract / pakai `document_type_hint` yang tepat agar pass Clairic tidak meledak.
+5. Habis 10k Neurons → error **429** sampai reset harian, atau upgrade Paid.
+
 ## Notes
 
 - Clairic returns **typed values**, not free-form LLM prose. The API builds a clear `full_text` view from extracted sections (`header_text`, `body_text`, skills, experience, …) plus `fields` with `_confidence`.
 - Clef returns **probabilities only**; the optional text LLM writes a short explanation and cannot change Clef’s decision.
-- Free Workers AI allocation: 10k Neurons/day. Prefer `clairic-flash` / `clef-flash` when experimenting.
+- Free Workers AI allocation: **10k Neurons/day** — lihat tabel kapasitas di atas. Prefer `clairic-flash` / `clef-flash` when experimenting.
 - PDF: native Clairic `documents` when ≤4 pages and ≤4 MiB; otherwise first pages are rasterized to images.
 
 ## Tests
