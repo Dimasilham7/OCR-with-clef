@@ -13,6 +13,11 @@ class TaskType(str, Enum):
     custom = "custom"
 
 
+class Provider(str, Enum):
+    cloudflare = "cloudflare"
+    gemini = "gemini"
+
+
 class AnalyzeRequest(BaseModel):
     task: TaskType = TaskType.auto
     context: str = ""
@@ -22,6 +27,10 @@ class AnalyzeRequest(BaseModel):
     explain: bool = True
     lang: str = "id"
     extract_fields: bool = True
+    provider: Provider | None = Field(
+        default=None,
+        description="cloudflare (Clairic+Clef) or gemini (Gemini CLI). Default from DEFAULT_PROVIDER.",
+    )
 
     @field_validator("requirements")
     @classmethod
@@ -90,6 +99,8 @@ class HealthResponse(BaseModel):
     status: str
     version: str
     cloudflare_configured: bool
+    gemini_cli_available: bool = False
+    default_provider: str = "cloudflare"
 
 
 class GeneralRequest(BaseModel):
@@ -124,6 +135,10 @@ class GeneralRequest(BaseModel):
     use_clef: bool = True
     max_tokens: int = Field(default=2048, ge=256, le=8192)
     temperature: float = Field(default=0.4, ge=0.0, le=1.0)
+    provider: Provider | None = Field(
+        default=None,
+        description="cloudflare or gemini. Default from DEFAULT_PROVIDER.",
+    )
 
     @field_validator("options", "checklist")
     @classmethod

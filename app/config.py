@@ -9,6 +9,7 @@ class Settings(BaseSettings):
         env_file=".env",
         env_file_encoding="utf-8",
         extra="ignore",
+        populate_by_name=True,
     )
 
     cloudflare_account_id: str = Field(default="", alias="CLOUDFLARE_ACCOUNT_ID")
@@ -28,6 +29,16 @@ class Settings(BaseSettings):
 
     max_pdf_pages: int = Field(default=4, alias="MAX_PDF_PAGES")
     cloudflare_timeout: float = Field(default=120.0, alias="CLOUDFLARE_TIMEOUT")
+
+    # Provider: cloudflare (Clairic+Clef) | gemini (Gemini CLI OAuth)
+    default_provider: str = Field(default="cloudflare", alias="DEFAULT_PROVIDER")
+
+    # Gemini CLI (Login with Google — office account)
+    gemini_cli_path: str = Field(default="gemini", alias="GEMINI_CLI_PATH")
+    gemini_model: str = Field(default="gemini-2.5-flash", alias="GEMINI_MODEL")
+    gemini_samples: int = Field(default=5, alias="GEMINI_SAMPLES", ge=1, le=7)
+    gemini_timeout: float = Field(default=180.0, alias="GEMINI_TIMEOUT")
+    google_cloud_project: str = Field(default="", alias="GOOGLE_CLOUD_PROJECT")
 
     @property
     def clairic_model_id(self) -> str:

@@ -1,12 +1,18 @@
 # OCR + HR Recommendation API
 
-FastAPI service using Cloudflare **System One** models:
+FastAPI service with **two providers**:
 
-1. **Clairic** (`@cf/cloudflare/clairic`) — **READ / extract** typed values from HR documents (CV, memo, certificate, …) with confidence + spans
-2. **Clef** (`@cf/cloudflare/clef`) — **DECIDE** skill-fit / triage with calibrated probabilities
-3. Optional text LLM — short “why” narrative only (quotes verified against extracted text)
+### Cloudflare (default)
+1. **Clairic** — READ / extract typed values from documents
+2. **Clef** — DECIDE with calibrated probabilities
+3. Optional text LLM — short/long narrative
 
-This matches Cloudflare’s System One split: *extract with Clairic, decide with Clef* ([blog](https://blog.cloudflare.com/clairic-extraction-model/#context)).
+### Gemini (office Google account via Gemini CLI)
+1. **Gemini CLI** (`Login with Google`, akun Workspace) — extract + decide + long suggestion
+2. Decide calibrated with **self-consistency** (`GEMINI_SAMPLES=5` vote frequency)
+3. No Gemini API key required — uses OAuth from `gemini` CLI
+
+Pilih per request dengan `"provider": "cloudflare" | "gemini"` (default dari `DEFAULT_PROVIDER`).
 
 ## Setup
 
@@ -21,7 +27,7 @@ pip install -r requirements.txt
 cp .env.example .env
 ```
 
-Fill `.env`:
+### Cloudflare `.env`
 
 ```env
 CLOUDFLARE_ACCOUNT_ID=...
@@ -30,7 +36,28 @@ CLAIRIC_MODEL=clairic
 CLEF_MODEL=clef
 TEXT_LLM_MODEL=@cf/zai-org/glm-4.7-flash
 MAX_PDF_PAGES=4
+DEFAULT_PROVIDER=cloudflare
 ```
+
+### Gemini CLI (akun kantor itgroupinc.asia)
+
+```bash
+npm install -g @google/gemini-cli
+gemini
+# pilih "Login with Google" → login akun @itgroupinc.asia
+# jika diminta project: set GOOGLE_CLOUD_PROJECT di .env
+```
+
+```env
+DEFAULT_PROVIDER=gemini
+GEMINI_CLI_PATH=gemini
+GEMINI_MODEL=gemini-2.5-flash
+GEMINI_SAMPLES=5
+GEMINI_TIMEOUT=180
+GOOGLE_CLOUD_PROJECT=your-gcp-project-id
+```
+
+Cek: `GET /health` → `gemini_cli_available: true`.
 
 Run:
 
@@ -40,6 +67,18 @@ uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
 
 Docs: http://127.0.0.1:8000/docs
 
+### Claude Code MCP
+
+Repo ini expose tools MCP (`ocr_document`, `analyze_cv`, `general_suggest`) di [`mcp_server/server.py`](mcp_server/server.py).
+
+```bash
+npm install -g @anthropic-ai/claude-code
+# dari root repo:
+claude mcp add ocr-clef -- python -m mcp_server.server
+# atau copy .mcp.json ke config Claude Code
+```
+
+Pastikan `PYTHONPATH` mengarah ke root repo (sudah di [`.mcp.json`](.mcp.json)).
 ## Pipeline
 
 ```text
@@ -62,12 +101,14 @@ decision + probabilities + explanation
 
 | Method | Path | Description |
 |--------|------|-------------|
-| GET | `/health` | Health + Cloudflare credentials flag |
+| GET | `/health` | Health + Cloudflare / Gemini CLI flags |
 | POST | `/api/v1/general` | **General-purpose**: any purpose + file/text → decision + **long-form suggestion** |
 | POST | `/api/v1/general/text` | Same as `/general`, JSON body only (no file) |
-| POST | `/api/v1/ocr` | Clairic extract only |
-| POST | `/api/v1/recommend` | HR: Clef from provided text |
-| POST | `/api/v1/analyze` | HR: Clairic extract + Clef decide + short explanation |
+| POST | `/api/v1/ocr` | Extract only (`provider` form: `cloudflare` \| `gemini`) |
+| POST | `/api/v1/recommend` | HR: decide from provided text |
+| POST | `/api/v1/analyze` | HR: extract + decide + explanation |
+
+Semua endpoint analisis menerima `"provider": "gemini"` di JSON request (atau form `provider` untuk `/ocr`).
 
 Interactive docs: http://127.0.0.1:8000/docs
 
@@ -373,7 +414,17 @@ python scripts/batch_cv_test.py
 
 Output default: `results/cv_clairic_clef_results.xlsx`
 
-## Daily capacity (Neurons) — berapa PDF/hari?
+## Gemini capacity (self-consistency)
+
+Per `/analyze` dengan `provider=gemini` dan `GEMINI_SAMPLES=5`:
+
+- 1× extract + **5× decide** + 1× suggestion ≈ **7 CLI calls / PDF**
+- Estimasi PDF/hari ≈ `(quota RPD akun Gemini) / 7` (lihat limit di AI Studio / Workspace setelah login)
+- Bukan lewat `gemini.google.com` web UI — lewat **Gemini CLI OAuth**
+
+Probabilitas decide = frekuensi vote antar 5 sampel (`raw_answers._calibration`).
+
+## Daily capacity (Neurons) — berapa PDF/hari? (Cloudflare)
 
 Cloudflare Workers AI free tier: **10.000 Neurons / hari** (reset **00:00 UTC** ≈ **07:00 WIB**).  
 Di atas itu butuh **Workers Paid** ($0.011 / 1.000 Neurons).  

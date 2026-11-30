@@ -59,4 +59,5 @@ async def root() -> dict[str, object]:
             "general": "/api/v1/general",
             "general_text": "/api/v1/general/text",
         },
+        "providers": ["cloudflare", "gemini"],
     }

@@ -1,0 +1,12 @@
+{
+  "mcpServers": {
+    "ocr-clef": {
+      "command": "python",
+      "args": ["-m", "mcp_server.server"],
+      "cwd": ".",
+      "env": {
+        "PYTHONPATH": "."
+      }
+    }
+  }
+}

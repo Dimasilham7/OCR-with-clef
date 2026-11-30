@@ -3,10 +3,13 @@ from __future__ import annotations
 from functools import lru_cache
 
 from app.clients.cloudflare import CloudflareAIClient
-from app.config import Settings, get_settings
+from app.clients.gemini_cli import GeminiCliClient
+from app.config import get_settings
+from app.schemas import Provider
 from app.services.explain import ExplanationService
 from app.services.fields import FieldExtractionService
 from app.services.general import GeneralService
+from app.services.gemini_pipeline import GeminiPipeline
 from app.services.ocr import OcrService
 from app.services.recommend import RecommendationService
 
@@ -14,6 +17,11 @@ from app.services.recommend import RecommendationService
 @lru_cache
 def get_client() -> CloudflareAIClient:
     return CloudflareAIClient(get_settings())
+
+
+@lru_cache
+def get_gemini_client() -> GeminiCliClient:
+    return GeminiCliClient(get_settings())
 
 
 def get_ocr_service() -> OcrService:
@@ -36,7 +44,22 @@ def get_general_service() -> GeneralService:
     return GeneralService(get_client())
 
 
+def get_gemini_pipeline() -> GeminiPipeline:
+    return GeminiPipeline(get_gemini_client(), get_settings())
+
+
+def resolve_provider(explicit: Provider | str | None) -> Provider:
+    if explicit is None or explicit == "":
+        raw = (get_settings().default_provider or "cloudflare").strip().lower()
+        return Provider.gemini if raw == "gemini" else Provider.cloudflare
+    if isinstance(explicit, Provider):
+        return explicit
+    raw = str(explicit).strip().lower()
+    return Provider.gemini if raw == "gemini" else Provider.cloudflare
+
+
 def reset_singletons() -> None:
     """Test helper to clear cached client/settings."""
     get_client.cache_clear()
+    get_gemini_client.cache_clear()
     get_settings.cache_clear()
