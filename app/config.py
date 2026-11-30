@@ -30,22 +30,24 @@ class Settings(BaseSettings):
     max_pdf_pages: int = Field(default=4, alias="MAX_PDF_PAGES")
     cloudflare_timeout: float = Field(default=120.0, alias="CLOUDFLARE_TIMEOUT")
 
-    # Provider: cloudflare (Clairic+Clef) | gemini (API key — preferred)
+    # Provider: cloudflare | gemini (OAuth via Antigravity CLI `agy`)
     default_provider: str = Field(default="cloudflare", alias="DEFAULT_PROVIDER")
 
-    # Gemini API key (simplest — https://aistudio.google.com/apikey)
+    # API key disabled by default (leak risk). Enable only with GEMINI_ALLOW_API_KEY=true
     gemini_api_key: str = Field(default="", alias="GEMINI_API_KEY")
-    # Also accept GOOGLE_API_KEY as alias via env (set in model_post_init-ish via validator)
     google_api_key: str = Field(default="", alias="GOOGLE_API_KEY")
+    gemini_allow_api_key: bool = Field(default=False, alias="GEMINI_ALLOW_API_KEY")
 
-    # Optional Gemini CLI fallback (often broken for personal/Workspace Code Assist)
+    antigravity_cli_path: str = Field(default="agy", alias="ANTIGRAVITY_CLI_PATH")
     gemini_cli_path: str = Field(default="gemini", alias="GEMINI_CLI_PATH")
-    gemini_model: str = Field(default="gemini-3.5-flash-lite", alias="GEMINI_MODEL")
+    gemini_model: str = Field(default="", alias="GEMINI_MODEL")
     gemini_samples: int = Field(default=5, alias="GEMINI_SAMPLES", ge=1, le=7)
     gemini_timeout: float = Field(default=180.0, alias="GEMINI_TIMEOUT")
     google_cloud_project: str = Field(default="", alias="GOOGLE_CLOUD_PROJECT")
 
     def resolved_gemini_api_key(self) -> str:
+        if not self.gemini_allow_api_key:
+            return ""
         return (self.gemini_api_key or self.google_api_key or "").strip()
 
     @property

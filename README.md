@@ -7,12 +7,13 @@ FastAPI service with **two providers**:
 2. **Clef** — DECIDE with calibrated probabilities
 3. Optional text LLM — short/long narrative
 
-### Gemini (recommended: API key)
-1. Buat key di https://aistudio.google.com/apikey (login akun kantor)
-2. Isi `GEMINI_API_KEY=...` di `.env` — langsung connect, **tanpa** Gemini CLI / OAuth
-3. Decide pakai **self-consistency** (`GEMINI_SAMPLES=5`)
+### Gemini (OAuth — **Antigravity CLI**, tanpa API key)
+Google memutus OAuth personal di **Gemini CLI** (Juni 2026, error *UNSUPPORTED_CLIENT*).  
+Pengganti resmi: **Antigravity CLI** (`agy`) — Login with Google sekali, token di Windows Credential Manager / `~/.gemini/antigravity-cli/`.
 
-Pilih per request dengan `"provider": "cloudflare" | "gemini"` (default dari `DEFAULT_PROVIDER`).
+Decide tetap pakai **self-consistency** (`GEMINI_SAMPLES=5`).
+
+Pilih per request dengan `"provider": "cloudflare" | "gemini"`.
 
 ## Setup
 
@@ -39,18 +40,32 @@ MAX_PDF_PAGES=4
 DEFAULT_PROVIDER=cloudflare
 ```
 
-### Gemini API key (langsung connect)
+### Gemini OAuth setup (Antigravity)
+
+```powershell
+# 1) Install (sekali)
+irm https://antigravity.google/cli/install.ps1 | iex
+# pastikan PATH punya: %LOCALAPPDATA%\agy\bin  lalu buka terminal baru
+
+# 2) Login OAuth sekali (browser siap; kalau diminta kode, paste dalam 60 detik)
+agy
+# pilih Sign in with Google → akun @itgroupinc.asia
+
+# 3) Smoke
+agy -p "Reply with the single word OK"
+```
 
 ```env
 DEFAULT_PROVIDER=gemini
-GEMINI_API_KEY=AIza...   # dari https://aistudio.google.com/apikey
-GEMINI_MODEL=gemini-3.5-flash-lite
+ANTIGRAVITY_CLI_PATH=agy
 GEMINI_SAMPLES=5
+GEMINI_ALLOW_API_KEY=false
 ```
 
-Cek: `GET /health` → `gemini_cli_available: true` (artinya Gemini siap; nama field historis).
+Cek: `GET /health` → `gemini_cli_available: true` setelah login.
 
-> Gemini CLI OAuth sering gagal (“client no longer supported” / Antigravity). **Jangan pakai CLI** kecuali terpaksa — API key jauh lebih simpel.
+> Jangan pakai `gemini` CLI OAuth untuk akun personal / AI Pro — sudah mati.  
+> API key **sengaja dimatikan** default (`GEMINI_ALLOW_API_KEY=false`) biar tidak bocor di `.env`/git.
 
 Run:
 
@@ -411,9 +426,9 @@ Output default: `results/cv_clairic_clef_results.xlsx`
 
 Per `/analyze` dengan `provider=gemini` dan `GEMINI_SAMPLES=5`:
 
-- 1× extract + **5× decide** + 1× suggestion ≈ **7 API calls / PDF**
-- Estimasi PDF/hari ≈ `(RPD free tier AI Studio) / 7` — cek limit di AI Studio
-- Connect lewat **`GEMINI_API_KEY`** (bukan web gemini.google.com, bukan CLI OAuth)
+- 1× extract + **5× decide** + 1× suggestion ≈ **7 `agy` calls / PDF**
+- Kuota mengikuti akun Google yang login di Antigravity (lihat limit di dashboard akun)
+- Auth: **OAuth `agy`** (bukan API key, bukan `gemini.google.com` scraping)
 
 Probabilitas decide = frekuensi vote antar 5 sampel (`raw_answers._calibration`).
 

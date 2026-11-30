@@ -159,8 +159,10 @@ async def main() -> None:
     client = get_gemini_client()
     if not client.available():
         raise SystemExit(
-            "Gemini not configured. Set GEMINI_API_KEY in .env "
-            "(https://aistudio.google.com/apikey)."
+            "Gemini OAuth not ready. Install Antigravity CLI then login:\n"
+            "  irm https://antigravity.google/cli/install.ps1 | iex\n"
+            "  agy   # Sign in with Google (@itgroupinc.asia)\n"
+            "  agy -p \"Reply with OK\""
         )
 
     pdfs = sorted(CV_DIR.glob("*.pdf"))
