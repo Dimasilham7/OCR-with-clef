@@ -7,10 +7,10 @@ FastAPI service with **two providers**:
 2. **Clef** — DECIDE with calibrated probabilities
 3. Optional text LLM — short/long narrative
 
-### Gemini (office Google account via Gemini CLI)
-1. **Gemini CLI** (`Login with Google`, akun Workspace) — extract + decide + long suggestion
-2. Decide calibrated with **self-consistency** (`GEMINI_SAMPLES=5` vote frequency)
-3. No Gemini API key required — uses OAuth from `gemini` CLI
+### Gemini (recommended: API key)
+1. Buat key di https://aistudio.google.com/apikey (login akun kantor)
+2. Isi `GEMINI_API_KEY=...` di `.env` — langsung connect, **tanpa** Gemini CLI / OAuth
+3. Decide pakai **self-consistency** (`GEMINI_SAMPLES=5`)
 
 Pilih per request dengan `"provider": "cloudflare" | "gemini"` (default dari `DEFAULT_PROVIDER`).
 
@@ -39,25 +39,18 @@ MAX_PDF_PAGES=4
 DEFAULT_PROVIDER=cloudflare
 ```
 
-### Gemini CLI (akun kantor itgroupinc.asia)
-
-```bash
-npm install -g @google/gemini-cli
-gemini
-# pilih "Login with Google" → login akun @itgroupinc.asia
-# jika diminta project: set GOOGLE_CLOUD_PROJECT di .env
-```
+### Gemini API key (langsung connect)
 
 ```env
 DEFAULT_PROVIDER=gemini
-GEMINI_CLI_PATH=gemini
-GEMINI_MODEL=gemini-2.5-flash
+GEMINI_API_KEY=AIza...   # dari https://aistudio.google.com/apikey
+GEMINI_MODEL=gemini-3.5-flash-lite
 GEMINI_SAMPLES=5
-GEMINI_TIMEOUT=180
-GOOGLE_CLOUD_PROJECT=your-gcp-project-id
 ```
 
-Cek: `GET /health` → `gemini_cli_available: true`.
+Cek: `GET /health` → `gemini_cli_available: true` (artinya Gemini siap; nama field historis).
+
+> Gemini CLI OAuth sering gagal (“client no longer supported” / Antigravity). **Jangan pakai CLI** kecuali terpaksa — API key jauh lebih simpel.
 
 Run:
 
@@ -418,9 +411,9 @@ Output default: `results/cv_clairic_clef_results.xlsx`
 
 Per `/analyze` dengan `provider=gemini` dan `GEMINI_SAMPLES=5`:
 
-- 1× extract + **5× decide** + 1× suggestion ≈ **7 CLI calls / PDF**
-- Estimasi PDF/hari ≈ `(quota RPD akun Gemini) / 7` (lihat limit di AI Studio / Workspace setelah login)
-- Bukan lewat `gemini.google.com` web UI — lewat **Gemini CLI OAuth**
+- 1× extract + **5× decide** + 1× suggestion ≈ **7 API calls / PDF**
+- Estimasi PDF/hari ≈ `(RPD free tier AI Studio) / 7` — cek limit di AI Studio
+- Connect lewat **`GEMINI_API_KEY`** (bukan web gemini.google.com, bukan CLI OAuth)
 
 Probabilitas decide = frekuensi vote antar 5 sampel (`raw_answers._calibration`).
 

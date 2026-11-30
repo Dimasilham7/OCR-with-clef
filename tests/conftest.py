@@ -18,6 +18,10 @@ def _env(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setenv("CLAIRIC_MODEL", "clairic")
     monkeypatch.setenv("TEXT_LLM_MODEL", "@cf/zai-org/glm-4.7-flash")
     monkeypatch.setenv("CLEF_MODEL", "clef")
+    # Keep unit tests on Cloudflare mocks unless a test opts into Gemini
+    monkeypatch.setenv("DEFAULT_PROVIDER", "cloudflare")
+    monkeypatch.setenv("GEMINI_API_KEY", "")
+    monkeypatch.setenv("GOOGLE_API_KEY", "")
     reset_singletons()
     yield
     reset_singletons()

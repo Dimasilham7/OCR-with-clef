@@ -12,3 +12,4 @@ respx>=0.21.0
 python-dotenv>=1.0.0
 openpyxl>=3.1.0
 mcp>=1.2.0
+google-genai>=1.0.0

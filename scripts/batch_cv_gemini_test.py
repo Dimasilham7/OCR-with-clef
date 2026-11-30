@@ -157,14 +157,10 @@ def write_compare(gemini_rows: list[dict], path: Path) -> None:
 async def main() -> None:
     reset_singletons()
     client = get_gemini_client()
-    if not client.binary_available():
-        raise SystemExit(
-            "Gemini CLI not found. Install: npm install -g @google/gemini-cli"
-        )
     if not client.available():
         raise SystemExit(
-            "Gemini CLI not logged in. Run `gemini` once and choose Login with Google "
-            "(akun itgroupinc.asia)."
+            "Gemini not configured. Set GEMINI_API_KEY in .env "
+            "(https://aistudio.google.com/apikey)."
         )
 
     pdfs = sorted(CV_DIR.glob("*.pdf"))

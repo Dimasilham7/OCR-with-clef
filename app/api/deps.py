@@ -2,7 +2,10 @@ from __future__ import annotations
 
 from functools import lru_cache
 
+from typing import Any
+
 from app.clients.cloudflare import CloudflareAIClient
+from app.clients.gemini import GeminiClient
 from app.clients.gemini_cli import GeminiCliClient
 from app.config import get_settings
 from app.schemas import Provider
@@ -20,8 +23,12 @@ def get_client() -> CloudflareAIClient:
 
 
 @lru_cache
-def get_gemini_client() -> GeminiCliClient:
-    return GeminiCliClient(get_settings())
+def get_gemini_client() -> Any:
+    """Prefer direct GEMINI_API_KEY; fall back to Gemini CLI only if no key."""
+    settings = get_settings()
+    if settings.resolved_gemini_api_key():
+        return GeminiClient(settings)
+    return GeminiCliClient(settings)
 
 
 def get_ocr_service() -> OcrService:
