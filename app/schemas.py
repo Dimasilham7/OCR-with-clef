@@ -90,3 +90,78 @@ class HealthResponse(BaseModel):
     status: str
     version: str
     cloudflare_configured: bool
+
+
+class GeneralRequest(BaseModel):
+    """Flexible request: any purpose, optional structured decide, long-form suggestion."""
+
+    purpose: str = Field(
+        ...,
+        min_length=3,
+        description="What to analyze / decide / suggest (any domain)",
+    )
+    text: str = ""
+    instruction: str = Field(
+        default="",
+        description="Extra guidance for the long-form suggestion",
+    )
+    options: list[str] = Field(
+        default_factory=list,
+        description="Optional choices to rank/pick (Clef choice)",
+    )
+    checklist: list[str] = Field(
+        default_factory=list,
+        description="Optional checklist items to score presence (Clef noul)",
+    )
+    custom_questions: dict[str, Any] = Field(default_factory=dict)
+    output_style: str = Field(
+        default="suggestion",
+        description="suggestion | plan | analysis | free",
+    )
+    lang: str = "id"
+    extract_fields: bool = True
+    document_type_hint: str | None = "auto"
+    use_clef: bool = True
+    max_tokens: int = Field(default=2048, ge=256, le=8192)
+    temperature: float = Field(default=0.4, ge=0.0, le=1.0)
+
+    @field_validator("options", "checklist")
+    @classmethod
+    def strip_list(cls, value: list[str]) -> list[str]:
+        return [item.strip() for item in value if item and item.strip()]
+
+    @field_validator("purpose", "instruction", "text")
+    @classmethod
+    def strip_str(cls, value: str) -> str:
+        return (value or "").strip()
+
+    @field_validator("output_style")
+    @classmethod
+    def normalize_style(cls, value: str) -> str:
+        style = (value or "suggestion").strip().lower()
+        allowed = {"suggestion", "plan", "analysis", "free"}
+        return style if style in allowed else "suggestion"
+
+
+class GeneralDecision(BaseModel):
+    best_option: str | None = None
+    option_probabilities: dict[str, float] | None = None
+    checklist_scores: dict[str, float] = Field(default_factory=dict)
+    details: dict[str, Any] = Field(default_factory=dict)
+
+
+class GeneralSuggestion(BaseModel):
+    title: str | None = None
+    summary: str | None = None
+    long_text: str = ""
+    action_items: list[str] = Field(default_factory=list)
+    sections: list[dict[str, str]] = Field(default_factory=list)
+
+
+class GeneralResponse(BaseModel):
+    purpose: str
+    ocr: OcrResult | None = None
+    decision: GeneralDecision | None = None
+    suggestion: GeneralSuggestion | None = None
+    raw_answers: dict[str, Any] = Field(default_factory=dict)
+    warnings: list[str] = Field(default_factory=list)

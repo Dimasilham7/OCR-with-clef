@@ -9,6 +9,7 @@ from app import __version__
 from app.api.deps import (
     get_explain_service,
     get_field_service,
+    get_general_service,
     get_ocr_service,
     get_recommend_service,
 )
@@ -18,6 +19,8 @@ from app.schemas import (
     AnalyzeRequest,
     AnalyzeResponse,
     DocumentTypeResult,
+    GeneralRequest,
+    GeneralResponse,
     HealthResponse,
     OcrResult,
     RecommendRequest,
@@ -151,6 +154,107 @@ async def analyze(
         raise _cloudflare_http_error(exc) from exc
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/api/v1/general", response_model=GeneralResponse)
+async def general_analyze(
+    request: str = Form(
+        ...,
+        description="JSON string of GeneralRequest (purpose required; text optional if file given)",
+    ),
+    file: UploadFile | None = File(default=None),
+) -> GeneralResponse:
+    """
+    General-purpose endpoint for any domain.
+
+    Upload a file and/or put `text` inside `request` JSON, set `purpose`
+    (what you want suggested/decided), and get structured Clef signals plus
+    a long-form suggestion.
+    """
+    try:
+        payload = json.loads(request)
+        general_req = GeneralRequest.model_validate(payload)
+    except (json.JSONDecodeError, ValueError) as exc:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Invalid request JSON: {exc}",
+        ) from exc
+
+    try:
+        return await _run_general(general_req, file=file)
+    except CloudflareAIError as exc:
+        raise _cloudflare_http_error(exc) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/api/v1/general/text", response_model=GeneralResponse)
+async def general_from_text(body: GeneralRequest) -> GeneralResponse:
+    """Same as /general but JSON-only (no file upload). `text` should be provided."""
+    if not (body.text or "").strip():
+        raise HTTPException(
+            status_code=400,
+            detail="Field 'text' is required for /api/v1/general/text",
+        )
+    try:
+        return await _run_general(body, file=None)
+    except CloudflareAIError as exc:
+        raise _cloudflare_http_error(exc) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+async def _run_general(
+    request: GeneralRequest,
+    *,
+    file: UploadFile | None,
+) -> GeneralResponse:
+    ocr_result: OcrResult | None = None
+    images: list[tuple[bytes, str]] = []
+    source_text = request.text or ""
+
+    if file is not None:
+        content = await file.read()
+        if not content:
+            raise HTTPException(status_code=400, detail="Empty file upload")
+        ocr_result, images = await get_ocr_service().extract(
+            filename=file.filename or "upload.bin",
+            content=content,
+            content_type=file.content_type,
+            document_type_hint=request.document_type_hint,
+            extract_fields=request.extract_fields,
+        )
+        if (ocr_result.full_text or "").strip():
+            source_text = ocr_result.full_text
+        elif request.text:
+            source_text = request.text
+    elif request.extract_fields and (request.text or "").strip():
+        extracted = await get_field_service().extract(
+            request.text,
+            document_type=request.document_type_hint or "auto",
+        )
+        readable = extracted.get("_readable_text")
+        if isinstance(readable, str) and readable.strip():
+            source_text = readable
+        ocr_result = OcrResult(
+            method="clairic",
+            pages=[],
+            full_text=source_text,
+            fields=extracted,
+            document_type=DocumentTypeResult(
+                value=str(extracted.get("document_type") or request.document_type_hint or "other")
+            ),
+        )
+
+    if not (source_text or "").strip() and file is None:
+        raise ValueError("Provide non-empty 'text' and/or upload a file")
+
+    return await get_general_service().run(
+        request=request,
+        source_text=source_text,
+        ocr_result=ocr_result,
+        images=images,
+    )
 
 
 async def _run_recommendation(

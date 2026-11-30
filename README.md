@@ -63,11 +63,95 @@ decision + probabilities + explanation
 | Method | Path | Description |
 |--------|------|-------------|
 | GET | `/health` | Health + Cloudflare credentials flag |
+| POST | `/api/v1/general` | **General-purpose**: any purpose + file/text → decision + **long-form suggestion** |
+| POST | `/api/v1/general/text` | Same as `/general`, JSON body only (no file) |
 | POST | `/api/v1/ocr` | Clairic extract only |
-| POST | `/api/v1/recommend` | Clef from provided text (optional Clairic field pass) |
-| POST | `/api/v1/analyze` | Clairic extract + Clef decide + explanation |
+| POST | `/api/v1/recommend` | HR: Clef from provided text |
+| POST | `/api/v1/analyze` | HR: Clairic extract + Clef decide + short explanation |
 
 Interactive docs: http://127.0.0.1:8000/docs
+
+### 0) General API (any use case, long text)
+
+Pakai ini kalau tujuannya bebas: draft SOP, saran arsitektur, ringkas kontrak, pilih opsi, rencana migrasi, dll.
+
+**Request JSON (`purpose` wajib):**
+
+```json
+{
+  "purpose": "Buatkan saran arsitektur OCR untuk invoice dan langkah implementasinya",
+  "text": "opsional jika upload file",
+  "instruction": "Fokus ke MVP 2 minggu, budget terbatas",
+  "options": ["Cloudflare Workers AI", "Self hosted"],
+  "checklist": ["Ada estimasi biaya", "Bisa skala"],
+  "output_style": "suggestion",
+  "lang": "id",
+  "use_clef": true,
+  "max_tokens": 2048,
+  "temperature": 0.4
+}
+```
+
+| Field | Keterangan |
+|-------|------------|
+| `purpose` | mau dibuat / disarankan apa (bebas) |
+| `text` / `file` | sumber konten |
+| `instruction` | guidance tambahan |
+| `options` | opsi untuk dipilih/diranking (Clef) |
+| `checklist` | item dicek ada/tidak (Clef noul) |
+| `output_style` | `suggestion` \| `plan` \| `analysis` \| `free` |
+| `max_tokens` | panjang output LLM (default 2048, max 8192) |
+
+**curl file + purpose:**
+
+```bash
+curl -X POST http://127.0.0.1:8000/api/v1/general \
+  -F "file=@./dokumen.pdf" \
+  -F 'request={
+    "purpose": "Buatkan draft SOP dari dokumen ini",
+    "output_style": "plan",
+    "lang": "id",
+    "max_tokens": 3000
+  }'
+```
+
+**curl teks saja:**
+
+```bash
+curl -X POST http://127.0.0.1:8000/api/v1/general/text \
+  -H "Content-Type: application/json" \
+  -d '{
+    "purpose": "Sarankan next steps produk dari brief ini",
+    "text": "Brief: ...",
+    "output_style": "suggestion",
+    "lang": "id"
+  }'
+```
+
+**Response shape:**
+
+```json
+{
+  "purpose": "...",
+  "ocr": { "full_text": "...", "fields": {} },
+  "decision": {
+    "best_option": "Cloudflare Workers AI",
+    "option_probabilities": {},
+    "checklist_scores": { "Ada estimasi biaya": 0.82 }
+  },
+  "suggestion": {
+    "title": "...",
+    "summary": "ringkas 1-3 kalimat",
+    "long_text": "markdown panjang / detail",
+    "action_items": ["...", "..."],
+    "sections": [{ "heading": "...", "content": "..." }]
+  },
+  "raw_answers": {},
+  "warnings": []
+}
+```
+
+Pipeline: **Clairic extract** → **Clef decide** (opsional) → **text LLM long suggestion**.
 
 ### 1) Health check
 

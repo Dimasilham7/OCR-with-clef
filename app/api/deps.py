@@ -6,6 +6,7 @@ from app.clients.cloudflare import CloudflareAIClient
 from app.config import Settings, get_settings
 from app.services.explain import ExplanationService
 from app.services.fields import FieldExtractionService
+from app.services.general import GeneralService
 from app.services.ocr import OcrService
 from app.services.recommend import RecommendationService
 
@@ -29,6 +30,10 @@ def get_recommend_service() -> RecommendationService:
 
 def get_explain_service() -> ExplanationService:
     return ExplanationService(get_client())
+
+
+def get_general_service() -> GeneralService:
+    return GeneralService(get_client())
 
 
 def reset_singletons() -> None:

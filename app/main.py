@@ -24,10 +24,11 @@ async def lifespan(_app: FastAPI):
 
 
 app = FastAPI(
-    title="OCR + HR Recommendation API",
+    title="OCR + Recommendation API",
     description=(
-        "Read/extract HR documents with Cloudflare Clairic, decide with Clef, "
-        "and return short explanations."
+        "Extract documents with Cloudflare Clairic, decide with Clef, "
+        "and generate short or long-form suggestions. "
+        "Includes HR templates plus a general-purpose /api/v1/general endpoint."
     ),
     version=__version__,
     lifespan=lifespan,
@@ -45,10 +46,17 @@ app.include_router(router)
 
 
 @app.get("/")
-async def root() -> dict[str, str]:
+async def root() -> dict[str, object]:
     return {
-        "service": "OCR + HR Recommendation API",
+        "service": "OCR + Recommendation API",
         "version": __version__,
         "docs": "/docs",
         "health": "/health",
+        "endpoints": {
+            "ocr": "/api/v1/ocr",
+            "analyze_hr": "/api/v1/analyze",
+            "recommend_hr": "/api/v1/recommend",
+            "general": "/api/v1/general",
+            "general_text": "/api/v1/general/text",
+        },
     }
