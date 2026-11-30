@@ -1,0 +1,63 @@
+{
+  "purpose": "Buatkan rencana implementasi OCR invoice end-to-end untuk 2 minggu, lengkap dengan arsitektur, backlog harian, risiko, dan kriteria sukses",
+  "ocr": {
+    "method": "clairic",
+    "full_text": "**Jenis dokumen:** Brief proyek\n## Poin penting\n- 5.000 invoice/bulan\n- Tim 2 engineer + 1 ops\n- Butuh field: vendor, nomor, tanggal, total, PPN",
+    "fields": {
+      "document_kind": "Brief",
+      "key_points": [
+        "5.000 invoice/bulan",
+        "Budget terbatas",
+        "Export ke ERP"
+      ],
+      "document_type": "other"
+    },
+    "document_type": { "value": "other" },
+    "warnings": []
+  },
+  "decision": {
+    "best_option": "Cloudflare Workers AI (Clairic+Clef)",
+    "option_probabilities": {
+      "Cloudflare Workers AI (Clairic+Clef)": 0.62,
+      "Self-hosted GPU + open-source OCR": 0.18,
+      "Hybrid (CF untuk extract, on-prem untuk archive)": 0.20
+    },
+    "checklist_scores": {
+      "Bisa MVP 2 minggu": 0.88,
+      "Biaya operasional rendah": 0.79,
+      "Mudah audit": 0.71,
+      "Skalakan ke 20k/bulan": 0.64
+    },
+    "details": {}
+  },
+  "suggestion": {
+    "title": "Rencana OCR Invoice 2 Minggu",
+    "summary": "Pakai Clairic+Clef di Cloudflare untuk MVP cepat, simpan metadata + audit log, dan siapkan jalur hybrid bila volume naik.",
+    "long_text": "## Ringkasan eksekutif\n\nTujuan 2 minggu: pipeline upload → extract field invoice → validasi → export CSV/JSON ke ERP, dengan retensi file ≤30 hari dan audit log.\n\nRekomendasi opsi: **Cloudflare Workers AI (Clairic+Clef)** untuk extract + decide. Alasan: time-to-market pendek, ops ringan, cocok budget terbatas.\n\n## Arsitektur\n\n1. **API Gateway (FastAPI)** — `/api/v1/general` + endpoint khusus invoice.\n2. **Object storage sementara** — simpan PDF ≤30 hari, encrypt at rest.\n3. **Clairic** — extract typed fields: vendor, invoice_no, date, subtotal, tax, total.\n4. **Clef** — cek kelengkapan/field confidence gates.\n5. **Post-process** — normalisasi tanggal/mata uang, rule validasi.\n6. **Exporter** — CSV/JSON ke ERP + webhook.\n7. **Audit log** — siapa upload, kapan, hash file, hasil extract.\n\n### Data flow\nUpload → quarantine scan → Clairic fields → Clef completeness → human review jika low confidence → export → hapus file sesuai retensi.\n\n## Backlog hari 1–14\n\n### Minggu 1\n- **Hari 1–2:** kontrak API, skema field, sample 50 invoice.\n- **Hari 3–4:** wiring Clairic schema invoice + normalizer.\n- **Hari 5:** Clef checklist kelengkapan + threshold.\n- **Hari 6–7:** UI/ops minimal upload + lihat hasil + export CSV.\n\n### Minggu 2\n- **Hari 8–9:** validasi aturan bisnis (PPN, total).\n- **Hari 10:** audit log + retensi job.\n- **Hari 11–12:** uji 200 dokumen, ukur latency/akurasi.\n- **Hari 13:** hardening error handling + retry.\n- **Hari 14:** demo + runbook + definisi done sign-off.\n\n## API contract singkat\n\n`POST /api/v1/general` dengan purpose extract+validate invoice, atau endpoint khusus yang membungkus schema field tetap.\n\nResponse penting:\n- `ocr.fields` untuk nilai terstruktur\n- `decision.checklist_scores` untuk gate kualitas\n- `suggestion.long_text` bila butuh penjelasan/ops playbook\n\n## Checklist QA\n\n- Field wajib terisi ≥95% pada sample digital PDF\n- Scan buram: fallback raster + warning\n- Export CSV valid ke ERP staging\n- File terhapus setelah kebijakan retensi\n- Audit log immutable (append-only)\n\n## Risiko & mitigasi\n\n| Risiko | Mitigasi |\n|--------|----------|\n| Akurasi scan rendah | Preprocess + confidence gate + review antrian |\n| Kuota Workers AI | Batch off-peak + cache + siap hybrid |\n| Salah total/PPN | Cross-check arithmetic rules |\n| Kebocoran data | Retensi 30 hari, akses terbatas, encrypt |\n\n## Estimasi biaya kasar\n\n- Workers AI: tergantung halaman/neuron; mulai kecil untuk 5k dokumen\n- Storage sementara: rendah karena retensi pendek\n- Eng time: 2 engineer × 2 minggu\n\n## Definisi done\n\n- 50 invoice gold-set dievaluasi\n- Pipeline E2E jalan di staging\n- Export ERP sukses\n- Runbook ops + alert dasar tersedia\n",
+    "action_items": [
+      "Kumpulkan 50 invoice sample (digital + scan)",
+      "Definisikan schema field Clairic untuk invoice",
+      "Implement upload + retensi 30 hari + audit log",
+      "Pasang Clef completeness gate",
+      "Uji akurasi & latency minggu ke-2",
+      "Siapkan opsi hybrid sebagai fase 2"
+    ],
+    "sections": [
+      {
+        "heading": "Kenapa bukan self-hosted dulu",
+        "content": "Self-hosted GPU butuh setup & ops lebih berat untuk tim 2 orang dalam 2 minggu. Cocok sebagai fase scaling, bukan MVP."
+      },
+      {
+        "heading": "Kapan pindah hybrid",
+        "content": "Jika volume >20k/bulan atau kebutuhan residency data mengharuskan archive on-prem."
+      }
+    ]
+  },
+  "raw_answers": {
+    "best_option": {
+      "type": "choice",
+      "choice": "cloudflare_workers_ai_clairic_clef"
+    }
+  },
+  "warnings": []
+}

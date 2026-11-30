@@ -115,18 +115,42 @@ curl -X POST http://127.0.0.1:8000/api/v1/general \
   }'
 ```
 
-**curl teks saja:**
+**curl teks pendek:**
 
 ```bash
 curl -X POST http://127.0.0.1:8000/api/v1/general/text \
   -H "Content-Type: application/json" \
-  -d '{
-    "purpose": "Sarankan next steps produk dari brief ini",
-    "text": "Brief: ...",
-    "output_style": "suggestion",
-    "lang": "id"
-  }'
+  -d "{
+    \"purpose\": \"Sarankan arsitektur OCR invoice + langkah 2 minggu\",
+    \"text\": \"Budget terbatas, volume 5k dokumen/bulan\",
+    \"options\": [\"Cloudflare Workers AI\", \"Self hosted\"],
+    \"output_style\": \"suggestion\",
+    \"lang\": \"id\",
+    \"max_tokens\": 2048
+  }"
 ```
+
+**curl untuk output panjang (rencana detail):** pakai `output_style=plan` / `analysis`, `instruction` yang minta panjang, dan `max_tokens` tinggi (sampai 8192).
+
+```bash
+curl -X POST http://127.0.0.1:8000/api/v1/general/text \
+  -H "Content-Type: application/json" \
+  -d "{
+    \"purpose\": \"Buatkan rencana implementasi OCR invoice end-to-end untuk 2 minggu, lengkap dengan arsitektur, backlog harian, risiko, dan kriteria sukses\",
+    \"text\": \"Perusahaan proses ~5.000 invoice/bulan (PDF scan + digital). Tim 2 engineer + 1 ops. Budget cloud terbatas. Butuh: upload, OCR field (vendor, nomor, tanggal, total, PPN), validasi, export CSV/JSON ke ERP. Prefer cepat ke production. Constraints: tidak boleh simpan file >30 hari, harus ada audit log, bahasa UI Indonesia.\",
+    \"instruction\": \"Tulis panjang dan detail dalam markdown. Wajib ada: ringkasan eksekutif, arsitektur (komponen + alasan), data flow, breakdown hari 1-14, API contract singkat, checklist QA, risiko+mitigasi, estimasi biaya kasar, dan definisi done. Jangan ringkas berlebihan.\",
+    \"options\": [\"Cloudflare Workers AI (Clairic+Clef)\", \"Self-hosted GPU + open-source OCR\", \"Hybrid (CF untuk extract, on-prem untuk archive)\"],
+    \"checklist\": [\"Bisa MVP 2 minggu\", \"Biaya operasional rendah\", \"Mudah audit\", \"Skalakan ke 20k/bulan\"],
+    \"output_style\": \"plan\",
+    \"lang\": \"id\",
+    \"use_clef\": true,
+    \"extract_fields\": true,
+    \"max_tokens\": 4096,
+    \"temperature\": 0.4
+  }"
+```
+
+Contoh response panjang (disanitasi): [`docs/general_long_response.example.json`](docs/general_long_response.example.json)
 
 **Response shape:**
 
@@ -135,21 +159,26 @@ curl -X POST http://127.0.0.1:8000/api/v1/general/text \
   "purpose": "...",
   "ocr": { "full_text": "...", "fields": {} },
   "decision": {
-    "best_option": "Cloudflare Workers AI",
+    "best_option": "Cloudflare Workers AI (Clairic+Clef)",
     "option_probabilities": {},
-    "checklist_scores": { "Ada estimasi biaya": 0.82 }
+    "checklist_scores": { "Bisa MVP 2 minggu": 0.88 }
   },
   "suggestion": {
-    "title": "...",
+    "title": "Rencana OCR Invoice 2 Minggu",
     "summary": "ringkas 1-3 kalimat",
-    "long_text": "markdown panjang / detail",
-    "action_items": ["...", "..."],
-    "sections": [{ "heading": "...", "content": "..." }]
+    "long_text": "## Ringkasan\n...\n## Arsitektur\n...\n## Backlog hari 1-14\n...",
+    "action_items": ["Setup endpoint", "Sample 50 invoice", "..."],
+    "sections": [
+      { "heading": "Risiko", "content": "..." },
+      { "heading": "Definisi done", "content": "..." }
+    ]
   },
   "raw_answers": {},
   "warnings": []
 }
 ```
+
+Field yang “panjang” ada di **`suggestion.long_text`** (markdown). Naikkan `max_tokens` kalau masih kepotong.
 
 Pipeline: **Clairic extract** → **Clef decide** (opsional) → **text LLM long suggestion**.
 
