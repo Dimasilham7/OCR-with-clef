@@ -1,0 +1,94 @@
+{
+  "ocr": {
+    "method": "clairic",
+    "pages": [],
+    "full_text": "**Jenis dokumen:** Curriculum Vitae\n**Nama:** Jane Doe\n## Skills\n- Python\n- Machine Learning\n...",
+    "fields": {
+      "document_kind": "Curriculum Vitae",
+      "name": "Jane Doe",
+      "email": "jane@example.com",
+      "location": "Jakarta, Indonesia",
+      "skills": ["Python", "Machine Learning", "SQL"],
+      "education": ["B.Sc Computer Science, Example University, 2021"],
+      "experience": ["Data Analyst Intern, Example Corp, 2020-2021"],
+      "certifications": ["Deep Learning Specialization"],
+      "years_experience": 1.0,
+      "document_type": "cv",
+      "_confidence": {
+        "name": { "raw_type": "text", "confidence": 0.99, "p_null": 0.0 }
+      }
+    },
+    "document_type": { "value": "cv", "probability": null, "probabilities": null },
+    "warnings": []
+  },
+  "recommendation": {
+    "decision": "consider",
+    "decision_probabilities": {
+      "strongly_recommend": 0.41,
+      "consider": 0.55,
+      "not_recommended": 0.04
+    },
+    "fit_score": 0.56,
+    "matched_skills": ["Python", "Machine Learning", "SQL"],
+    "missing_skills": ["Tableau"],
+    "details": {
+      "skill_python": { "skill": "Python", "probability": 0.96 },
+      "skill_machine_learning": { "skill": "Machine Learning", "probability": 0.94 },
+      "experience_level": {
+        "type": "score",
+        "value": 1.56,
+        "raw": {
+          "type": "score",
+          "score": 1.56,
+          "legend": {
+            "0": "Far below",
+            "1": "Below",
+            "2": "Meets",
+            "3": "Exceeds",
+            "4": "Far exceeds"
+          }
+        }
+      }
+    }
+  },
+  "explanation": {
+    "summary": "Rekomendasi: consider. Cocok untuk peran junior ML/data, tapi pengalaman masih terbatas.",
+    "strengths": ["Python kuat", "Ada project ML"],
+    "gaps": ["Belum ada Tableau"],
+    "risks": ["Pengalaman industri masih junior"],
+    "evidence": [{ "quote": "Python, SQL", "page": null }]
+  },
+  "raw_answers": {
+    "skill_python": { "type": "noul", "noul": 0.96 },
+    "skill_machine_learning": { "type": "noul", "noul": 0.94 },
+    "skill_tableau": { "type": "noul", "noul": 0.02 },
+    "overall_fit": {
+      "type": "score",
+      "score": 2.26,
+      "legend": {
+        "0": "Poor fit",
+        "1": "Weak fit",
+        "2": "Moderate fit",
+        "3": "Strong fit",
+        "4": "Excellent fit"
+      },
+      "probabilities": {
+        "0": 0.05,
+        "1": 0.09,
+        "2": 0.48,
+        "3": 0.30,
+        "4": 0.07
+      }
+    },
+    "decision": {
+      "type": "choice",
+      "choice": "consider",
+      "probabilities": {
+        "strongly_recommend": 0.41,
+        "consider": 0.55,
+        "not_recommended": 0.04
+      },
+      "confidence": 0.20
+    }
+  }
+}

@@ -64,25 +64,160 @@ decision + probabilities + explanation
 |--------|------|-------------|
 | GET | `/health` | Health + Cloudflare credentials flag |
 | POST | `/api/v1/ocr` | Clairic extract only |
-| POST | `/api/v1/recommend` | Clairic (optional) + Clef from provided text |
+| POST | `/api/v1/recommend` | Clef from provided text (optional Clairic field pass) |
 | POST | `/api/v1/analyze` | Clairic extract + Clef decide + explanation |
 
-### Analyze
+Interactive docs: http://127.0.0.1:8000/docs
+
+### 1) Health check
+
+```bash
+curl http://127.0.0.1:8000/health
+```
+
+```json
+{ "status": "ok", "version": "0.1.0", "cloudflare_configured": true }
+```
+
+### 2) Analyze (utama — upload CV/PDF/image)
+
+`multipart/form-data` dengan 2 field:
+
+| Field | Type | Isi |
+|-------|------|-----|
+| `file` | binary | PDF / PNG / JPG / … |
+| `request` | string (JSON) | body `AnalyzeRequest` di bawah |
+
+**Request JSON (`request`):**
+
+```json
+{
+  "task": "skill_match",
+  "context": "Junior Machine Learning / Data Analyst",
+  "requirements": ["Python", "Machine Learning", "SQL", "Tableau"],
+  "threshold": 0.6,
+  "explain": true,
+  "lang": "id",
+  "extract_fields": true
+}
+```
+
+| Field | Default | Keterangan |
+|-------|---------|------------|
+| `task` | `auto` | `auto` \| `skill_match` \| `memo_triage` \| `custom` |
+| `context` | `""` | deskripsi posisi / job context untuk Clef |
+| `requirements` | `[]` | daftar skill yang dicek (untuk `skill_match` / `auto`) |
+| `threshold` | `0.6` | ambang matched vs missing skill |
+| `explain` | `true` | generate penjelasan singkat |
+| `lang` | `id` | bahasa explanation |
+| `extract_fields` | `true` | Clairic structured fields |
+| `custom_questions` | `{}` | hanya untuk `task=custom` |
+
+**curl (Windows PowerShell-friendly):**
+
+```bash
+curl -X POST http://127.0.0.1:8000/api/v1/analyze ^
+  -F "file=@D:\path\to\cv.pdf" ^
+  -F "request={\"task\":\"skill_match\",\"context\":\"Junior ML / Data Analyst\",\"requirements\":[\"Python\",\"Machine Learning\",\"SQL\",\"Tableau\"],\"threshold\":0.6,\"explain\":true,\"lang\":\"id\"}"
+```
+
+**bash / macOS / Linux:**
 
 ```bash
 curl -X POST http://127.0.0.1:8000/api/v1/analyze \
-  -F "file=@./cv.png" \
+  -F "file=@./cv.pdf" \
   -F 'request={
     "task": "skill_match",
-    "context": "Posisi Backend Engineer, min 3 tahun",
-    "requirements": ["Python", "FastAPI", "PostgreSQL", "Docker"],
+    "context": "Junior Machine Learning / Data Analyst",
+    "requirements": ["Python", "Machine Learning", "SQL", "Tableau"],
     "threshold": 0.6,
     "explain": true,
     "lang": "id"
   }'
 ```
 
-### OCR / extract only
+### 3) Response format (`AnalyzeResponse`)
+
+Response selalu JSON dengan 4 blok utama:
+
+```text
+{
+  ocr              → hasil Clairic (teks + fields)
+  recommendation   → keputusan Clef (decision, fit, matched/missing)
+  explanation      → ringkasan “kenapa” (opsional LLM)
+  raw_answers      → jawaban mentah Clef per pertanyaan
+}
+```
+
+Contoh lengkap (disanitasi): [`docs/analyze_response.example.json`](docs/analyze_response.example.json)
+
+**Ringkas — field yang biasanya dipakai UI/HR:**
+
+```json
+{
+  "ocr": {
+    "method": "clairic",
+    "full_text": "**Nama:** Jane Doe\n## Skills\n- Python\n...",
+    "fields": {
+      "name": "Jane Doe",
+      "email": "jane@example.com",
+      "skills": ["Python", "Machine Learning"],
+      "education": ["..."],
+      "experience": ["..."],
+      "document_type": "cv"
+    },
+    "document_type": { "value": "cv" },
+    "warnings": []
+  },
+  "recommendation": {
+    "decision": "consider",
+    "decision_probabilities": {
+      "strongly_recommend": 0.41,
+      "consider": 0.55,
+      "not_recommended": 0.04
+    },
+    "fit_score": 0.56,
+    "matched_skills": ["Python", "Machine Learning"],
+    "missing_skills": ["Tableau"],
+    "details": { }
+  },
+  "explanation": {
+    "summary": "Rekomendasi: consider. ...",
+    "strengths": ["Python kuat"],
+    "gaps": ["Belum ada Tableau"],
+    "risks": [],
+    "evidence": [{ "quote": "Python, SQL", "page": null }]
+  },
+  "raw_answers": {
+    "skill_python": { "type": "noul", "noul": 0.96 },
+    "decision": {
+      "type": "choice",
+      "choice": "consider",
+      "probabilities": {
+        "strongly_recommend": 0.41,
+        "consider": 0.55,
+        "not_recommended": 0.04
+      }
+    }
+  }
+}
+```
+
+**Cara baca hasil:**
+
+| Path | Artinya |
+|------|---------|
+| `ocr.full_text` | teks CV yang terbaca (untuk display) |
+| `ocr.fields.*` | field terstruktur Clairic (`name`, `skills`, …) |
+| `recommendation.decision` | `strongly_recommend` / `consider` / `not_recommended` |
+| `recommendation.decision_probabilities` | probabilitas tiap pilihan |
+| `recommendation.fit_score` | skor agregat 0–1 |
+| `recommendation.matched_skills` / `missing_skills` | skill lolos / gagal threshold |
+| `explanation.summary` | narasi singkat (tidak mengubah decision Clef) |
+| `raw_answers.skill_*` | `noul` = P(skill hadir), 0–1 |
+| `raw_answers.overall_fit` | score Clef 0–4 (Poor → Excellent) |
+
+### 4) OCR only
 
 ```bash
 curl -X POST http://127.0.0.1:8000/api/v1/ocr \
@@ -90,12 +225,40 @@ curl -X POST http://127.0.0.1:8000/api/v1/ocr \
   -F "document_type_hint=memo"
 ```
 
+Response: `{ "ocr": { ... }, "recommendation": null, "explanation": null, "raw_answers": {} }`
+
+### 5) Recommend from text (tanpa upload file)
+
+```bash
+curl -X POST http://127.0.0.1:8000/api/v1/recommend \
+  -H "Content-Type: application/json" \
+  -d '{
+    "text": "Jane Doe\nSkills: Python, SQL, Machine Learning\n...",
+    "task": "skill_match",
+    "context": "Junior Data Analyst",
+    "requirements": ["Python", "SQL", "Tableau"],
+    "threshold": 0.6,
+    "explain": true,
+    "lang": "id"
+  }'
+```
+
 ## Task templates (Clef)
 
 - `auto` — classify document type, then skill-match if `requirements` given
-- `skill_match` — per-skill yes/no + evidence + hiring decision
+- `skill_match` — per-skill presence + evidence + hiring decision
 - `memo_triage` — urgent / action / department / priority
 - `custom` — raw Clef `custom_questions`
+
+## Batch test (local)
+
+Setelah `.env` terisi, bisa jalankan batch ke folder CV dan dapat Excel:
+
+```bash
+python scripts/batch_cv_test.py
+```
+
+Output default: `results/cv_clairic_clef_results.xlsx`
 
 ## Notes
 
