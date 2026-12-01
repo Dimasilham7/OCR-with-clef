@@ -1,27 +1,65 @@
 # How to start (ELI5)
 
-Repo ini = **satu dapur API**. Aplikasi luar (HRIS, bot, script, Claude Code) **pesan makanan** lewat HTTP. Dapur bisa masak pakai **Cloudflare (Clairic+Clef)**, **Gemini (`agy`)**, atau (untuk chat agent) **Claude lewat MCP**.
+Repo ini = **satu dapur API** di mesin kamu. Praktik yang disarankan: **semuanya di 1 VM** (sebut saja **VM A**).
 
-```text
-  [Aplikasi luar / curl / Swagger / Claude Code]
-                    │
-                    │  HTTP  http://host:8000/api/v1/...
-                    ▼
-            ┌──────────────────┐
-            │  FastAPI (dapur) │
-            └────────┬─────────┘
-         provider=   │
-    ┌────────────────┼────────────────┐
-    ▼                ▼                ▼
- Cloudflare       Gemini agy      Claude*
- Clairic+Clef     (OAuth kantor)  (MCP / judge)
-```
-
-\*Claude **bukan** engine decide di dalam FastAPI. Claude **nyambung** lewat Claude Code + MCP (di mesin yang sama dengan repo), **atau** lewat HTTP ke API kita di VM. Detail endpoint: [README.md](README.md). Cost: [benchmark.md](benchmark.md).
+Detail endpoint: [README.md](README.md). Cost / kuota: [benchmark.md](benchmark.md).
 
 ---
 
-## Pilih mode: cuma Gemini / cuma Clairic+Clef / Claude
+## Praktik: semua di 1 VM (VM A) — ini yang dipakai sehari-hari
+
+**Jangan pecah-pecah** ke banyak mesin dulu. Di **VM A** yang sama:
+
+| Yang ada di VM A | Peran |
+|---|---|
+| **Kode repo** (`OCR-with-llm`) | Dapur FastAPI + pipeline |
+| **Python venv** | Menjalankan API / MCP |
+| **Gemini (`agy`)** *dan/atau* **Clairic+Clef** | Engine OCR / decide (pilih salah satu atau keduanya) |
+| **Claude Code** (opsional) | Chat + tekan tool MCP ke dapur di VM yang sama |
+| **curl / Swagger / app test** | Konsumen HTTP ke `localhost:8000` |
+
+```text
+┌──────────────────────────── VM A (satu mesin) ────────────────────────────┐
+│                                                                           │
+│   Kode repo + .venv + .env                                                │
+│        │                                                                  │
+│        ├─ uvicorn :8000  ←── curl / Swagger / app di VM A (localhost)     │
+│        │                                                                  │
+│        └─ MCP ocr-clef ←── Claude Code (juga di VM A)                     │
+│                │                                                          │
+│                ▼                                                          │
+│        provider=gemini  →  agy (login Google di VM A)                     │
+│        provider=cloudflare → Clairic+Clef (token di .env VM A)            │
+│                                                                           │
+└───────────────────────────────────────────────────────────────────────────┘
+```
+
+**ELI5:** VM A = rumah. Di rumah itu ada dapur (kode API), kompor Gemini dan/atau Clairic+Clef, dan kalau mau ada pelayan Claude. Semua pintu dalam rumah = `localhost`. Tidak perlu IP publik dulu.
+
+### Urutan setup di VM A (copy-paste mental model)
+
+1. Clone kode di VM A → venv → `pip install` → `.env`
+2. Pilih dapur: **cuma Gemini** / **cuma Clairic+Clef** / **dua-duanya** (lihat tabel mode di bawah)
+3. Login yang dibutuhkan **di VM A**:
+   - Gemini → `agy` login di VM A
+   - Clairic+Clef → isi token Cloudflare di `.env` VM A
+   - Claude → install Claude Code + login akun Claude **di VM A**
+4. Cek: `curl http://127.0.0.1:8000/health` dari VM A
+5. Pakai:
+   - HTTP: `"provider":"gemini"` atau `"cloudflare"`
+   - Claude chat: tool MCP `analyze_cv` / `ocr_document` / `general_suggest` (jalan di VM A, memanggil dapur VM A)
+
+### Yang *tidak* perlu di skenario 1 VM
+
+- Tidak perlu API di VM lain
+- Tidak perlu Claude di laptop mengarah ke IP VM (itu opsi lanjutan)
+- Tidak perlu Gemini API key kalau sudah `agy` OAuth di VM A
+
+> Claude **bukan** pengganti Gemini/Clef. Di VM A, Claude hanya **memanggil** pipeline lewat MCP; yang OCR/decide tetap Gemini atau Clairic+Clef yang juga ada di VM A.
+
+---
+
+## Pilih mode di VM A: cuma Gemini / cuma Clairic+Clef / + Claude
 
 Kamu **tidak wajib** pasang semuanya. Pilih satu baris:
 
@@ -131,38 +169,31 @@ uvicorn app.main:app --host 0.0.0.0 --port 8000
 
 Kuota kasar CV analyze penuh: hanya **~1–3 PDF/hari** di free tier full price. Detail: [benchmark.md](benchmark.md) → Cost & kuota.
 
-### 3) Claude — butuh akun Claude **terpisah**
+### 3) Claude di VM A yang sama — butuh akun Claude **terpisah**
 
-**Ibarat:** Gemini/Cloudflare = dapur. Claude = **pelayan pintar** yang punya remote control ke dapur. Tiket Claude **bayar sendiri** (akun Claude terpisah).
+**Ibarat:** di rumah VM A, Gemini/Cloudflare = kompor; Claude = pelayan yang tekan tombol dapur. Tiket Claude **bayar sendiri**.
 
-Dua pola nyambung:
-
-| Pola | Kapan | Syarat |
-|---|---|---|
-| **MCP (satu mesin / VM)** | Claude Code jalan **di VM yang sama** dengan repo | Claude Code + MCP `ocr-clef` + backend Gemini **atau** CF |
-| **HTTP ke API di VM** | Claude / app di laptop, API di VM | `uvicorn` listen `0.0.0.0:8000` + curl/fetch ke IP VM |
+**Praktik default = Claude Code juga di VM A** (bukan di laptop). Satu SSH/RDP ke VM A, semua beres.
 
 ---
 
-## Step-by-step: VM — sambungkan API kita dengan Claude
+## Step-by-step di VM A: kode + Gemini/Clef + Claude (satu mesin)
 
-Asumsi: kamu punya **satu VM Linux/Windows**, di situ repo + (opsional) Claude Code.
-
-### Opsi 1 — Claude Code + MCP di VM yang sama (paling “native”)
+Ini alur **all-in-one**. Semua perintah di bawah dijalankan **di VM A**.
 
 ```text
-[Kamu SSH / RDP ke VM]
-        │
-        ▼
- Claude Code (login akun Claude)
-        │  MCP tool
-        ▼
- mcp_server (ocr-clef)  →  pipeline Gemini atau Clairic+Clef
+VM A
+├── OCR-with-llm/          ← kode
+├── .venv + .env           ← runtime
+├── agy  (opsional)        ← Gemini
+├── CLOUDFLARE_* (opsional)← Clairic+Clef
+├── uvicorn :8000          ← HTTP lokal
+└── Claude Code + MCP      ← chat memanggil dapur lokal
 ```
 
-**Langkah:**
+### A. Pasang kode + backend di VM A
 
-1. **SSH/RDP ke VM**, clone repo, buat venv, install deps:
+1. **SSH/RDP ke VM A**, clone repo, buat venv, install deps:
    ```bash
    cd ~/OCR-with-llm   # atau path Windows kamu
    python -m venv .venv
@@ -174,54 +205,54 @@ Asumsi: kamu punya **satu VM Linux/Windows**, di situ repo + (opsional) Claude C
    cp .env.example .env
    ```
 
-2. **Pilih dapur backend (wajib salah satu):**
-   - Gemini: install `agy`, login Google kantor, set `DEFAULT_PROVIDER=gemini` (lihat mode A di atas).
-   - Atau Cloudflare: isi `CLOUDFLARE_*`, `DEFAULT_PROVIDER=cloudflare` (mode B).
+2. **Di VM A, pilih dapur backend (wajib minimal satu):**
+   - Gemini: install `agy` **di VM A**, login Google kantor, `DEFAULT_PROVIDER=gemini`.
+   - Atau Cloudflare: isi `CLOUDFLARE_*` di `.env` **VM A**, `DEFAULT_PROVIDER=cloudflare`.
+   - Boleh keduanya; ganti per request dengan `"provider"`.
 
-3. **Smoke backend tanpa Claude dulu:**
+3. **Smoke dari VM A (tanpa Claude dulu):**
    ```bash
    export PYTHONPATH=.
-   # Windows: $env:PYTHONPATH = (Get-Location)
-   uvicorn app.main:app --host 0.0.0.0 --port 8000
-   # di terminal lain:
+   # Windows: $env:PYTHONPATH = (pwd)
+   uvicorn app.main:app --host 127.0.0.1 --port 8000
+   # terminal lain di VM A:
    curl http://127.0.0.1:8000/health
    ```
-   Pastikan health OK. Stop uvicorn kalau mau; MCP bisa panggil pipeline langsung tanpa uvicorn, tapi health check tetap berguna.
+   Kalau health OK, dapur lokal hidup. MCP nanti bisa panggil pipeline tanpa wajib biarkan uvicorn nyala, tapi health check tetap penting.
 
-4. **Install Node + Claude Code di VM:**
+### B. Pasang Claude Code di VM A yang sama
+
+4. **Install Node + Claude Code di VM A:**
    ```bash
    # butuh Node.js 18+
    npm install -g @anthropic-ai/claude-code
-   claude   # pertama kali: login akun Claude (browser / device flow)
+   claude   # login akun Claude (browser / device flow) — di VM A
    ```
 
-5. **Daftarkan MCP `ocr-clef` dari root repo:**
+5. **Daftarkan MCP dari folder repo di VM A:**
    ```bash
    cd ~/OCR-with-llm
-   source .venv/bin/activate   # penting: python yang sama dengan deps
+   source .venv/bin/activate
    export PYTHONPATH=.
 
-   # Cara A — perintah CLI
    claude mcp add ocr-clef -- python -m mcp_server.server
-
-   # Cara B — pakai file .mcp.json yang sudah ada di root
-   # pastikan Claude Code dibuka / dijalankan dari folder repo ini
+   # atau buka Claude Code dari folder repo agar .mcp.json terbaca
    ```
 
-6. **Cek MCP hidup:**
+6. **Cek di VM A:**
    ```bash
    claude mcp list
    # harus ada ocr-clef
    ```
 
-7. **Pakai di chat Claude Code (di VM):**
-   - *“Pakai tool `analyze_cv` untuk file `/path/ke/cv.pdf`, provider gemini, requirements Python, SQL, Machine Learning.”*
-   - *“Pakai `ocr_document` pada invoice.pdf dengan provider cloudflare.”*
-   - *“Pakai `general_suggest` untuk buatkan SOP dari teks berikut…”*
+7. **Pakai Claude Code di VM A** (file PDF juga di VM A):
+   - *“Pakai tool `analyze_cv` untuk `/home/.../cv.pdf`, provider gemini …”*
+   - *“Pakai `ocr_document` … provider cloudflare.”*
+   - *“Pakai `general_suggest` …”*
 
-8. **Ganti dapur dari Claude:** kirim argumen `provider="gemini"` atau `provider="cloudflare"` di tool. Default tool MCP sering `cloudflare` — kalau cuma Gemini, **wajib** sebut `provider=gemini` atau ubah default di `.env` + pastikan tool resolve ke situ.
+8. **Ganti dapur dari chat:** argumen `provider="gemini"` atau `provider="cloudflare"`. Kalau cuma Gemini di VM A, selalu sebut `provider=gemini` (default tool MCP sering `cloudflare`).
 
-**Windows VM** bedanya hanya aktivasi venv + PATH `agy`:
+**Windows VM A** — PATH + venv:
 
 ```powershell
 cd D:\portofolio\OCR-with-llm
@@ -231,50 +262,23 @@ $env:Path = "$env:LOCALAPPDATA\agy\bin;" + $env:Path
 claude mcp add ocr-clef -- python -m mcp_server.server
 ```
 
-### Opsi 2 — API di VM, Claude / laptop di luar (HTTP)
+### C. Cara pakai sehari-hari di VM A saja
 
-```text
-[Laptop: Claude chat / Postman / app]
-        │  HTTP
-        ▼
-[VM: uvicorn :8000] → Gemini atau Clairic+Clef
-```
-
-Pakai ini kalau Claude Code **tidak** diinstal di VM.
-
-1. Di VM: setup mode A atau B, lalu:
-   ```bash
-   uvicorn app.main:app --host 0.0.0.0 --port 8000
-   ```
-2. Buka firewall VM untuk port **8000** (atau taruh nginx + HTTPS + auth).
-3. Dari laptop uji:
-   ```bash
-   curl http://IP_VM:8000/health
-   ```
-4. Claude di laptop **tidak otomatis** punya MCP ke VM. Pilih salah satu:
-   - **Pakai HTTP:** di Claude.ai / Claude Code laptop, minta Claude *compose curl* / script yang hit `http://IP_VM:8000/api/v1/...` (atau kamu yang jalankan curl).
-   - **Atau** install Claude Code di laptop + MCP yang mengarah ke script proxy HTTP (lebih advanced); pola sederhana = **Opsi 1 di VM**.
-
-5. Contoh konsumsi dari luar VM (sama seperti app luar):
-   ```bash
-   curl -X POST http://IP_VM:8000/api/v1/general/text \
-     -H "Content-Type: application/json" \
-     -d '{"purpose":"Ringkas CV","text":"...","provider":"gemini","lang":"id"}'
-   ```
-
-### Ringkas: mana yang kamu pilih?
-
-| Situasi | Pakai |
+| Kebutuhan | Di VM A lakukan |
 |---|---|
-| “Saya mau ngobrol dengan Claude dan dia yang analisis PDF di server” | **Opsi 1** (Claude Code + MCP di VM) |
-| “Saya punya HRIS/app yang panggil API; Claude tidak perlu” | HTTP saja, skip Claude |
-| “Claude di laptop, API di VM” | **Opsi 2** (HTTP ke `IP_VM:8000`) |
-| “Cuma mau Gemini, tanpa Claude & tanpa CF” | Mode A + uvicorn / MCP opsional |
-| “Cuma mau Clairic+Clef gratis” | Mode B + uvicorn; ingat kuota ~1–3 CV analyze/hari |
+| App / script hit API | `uvicorn` + `curl http://127.0.0.1:8000/...` + `"provider":"gemini"` atau `"cloudflare"` |
+| Chat Claude analisis PDF | Claude Code + MCP; PDF path lokal VM A |
+| Cuma Gemini | Mode A; skip Cloudflare & boleh skip Claude |
+| Cuma Clairic+Clef | Mode B; skip `agy` & boleh skip Claude |
+| Gemini + Clairic + Claude | Pasang A+B+Claude Code di VM A; pilih provider per request/tool |
+
+### Lanjutan (bukan praktik default): laptop di luar VM A
+
+Hanya jika terpaksa memisahkan mesin. API di VM A (`--host 0.0.0.0`), konsumen di laptop hit `http://IP_VM_A:8000`. Claude di laptop **tidak** otomatis dapat MCP ke VM A — lebih ribet. **Untuk practice / demo, tetap satukan di VM A.**
 
 ---
 
-## Install & jalankan API
+## Install & jalankan API (di VM A)
 
 ```powershell
 cd D:\portofolio\OCR-with-llm
@@ -287,44 +291,149 @@ copy .env.example .env
 
 $env:Path = "$env:LOCALAPPDATA\agy\bin;" + $env:Path   # jika gemini
 $env:PYTHONPATH = "D:\portofolio\OCR-with-llm"
-
-uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
 ```
 
-- Swagger (klik-coba): http://127.0.0.1:8000/docs  
-- Health: http://127.0.0.1:8000/health  
-
-Kalau API mau diakses PC / server lain di LAN, ganti `127.0.0.1` jadi IP mesin ini, dan pastikan firewall mengizinkan port **8000**.
+Lanjut ke bagian **expose** di bawah (pilih `127.0.0.1` atau `0.0.0.0`).
 
 ---
 
-## ELI5 — aplikasi luar konsumsi API ini
+## 1) Cara expose API
 
-**Prinsip:** aplikasi luar **tidak perlu** tahu Clairic/Gemini. Cukup **HTTP POST** ke base URL API.
+**ELI5:** “expose” = membuka pintu dapur supaya ada yang bisa ketuk. Tanpa expose yang benar, app luar dapat *connection refused*.
 
-Base URL lokal:
+### Level A — hanya di dalam VM A (paling aman, practice default)
 
-```text
-http://127.0.0.1:8000
+```powershell
+uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
 ```
 
-### Endpoint yang biasa dipakai
+| Item | Nilai |
+|---|---|
+| Base URL dari **dalam VM A** | `http://127.0.0.1:8000` |
+| Swagger | http://127.0.0.1:8000/docs |
+| Health | http://127.0.0.1:8000/health |
+| Bisa diakses laptop/mesin lain? | **Tidak** (pintu terkunci ke dalam rumah) |
+
+Cukup untuk: curl di VM A, Swagger di browser VM A, Claude MCP di VM A.
+
+### Level B — expose ke LAN / mesin lain (HRIS, laptop, VM B)
+
+Butuh tiga hal: **listen semua interface**, **tahu IP VM A**, **buka firewall**.
+
+**1. Jalankan API mendengar semua IP:**
+
+```powershell
+uvicorn app.main:app --host 0.0.0.0 --port 8000
+# jangan pakai 127.0.0.1 kalau mau diakses dari luar VM
+```
+
+**2. Cari IP VM A:**
+
+```powershell
+# Windows
+ipconfig
+# lihat IPv4, contoh 10.10.1.25
+
+# Linux
+hostname -I
+# atau: ip -4 addr
+```
+
+**3. Buka port 8000 di firewall VM A:**
+
+```powershell
+# Windows (Admin PowerShell) — izinkan inbound TCP 8000
+New-NetFirewallRule -DisplayName "OCR API 8000" -Direction Inbound -Protocol TCP -LocalPort 8000 -Action Allow
+```
+
+```bash
+# Linux (ufw contoh)
+sudo ufw allow 8000/tcp
+sudo ufw reload
+```
+
+**4. Dari mesin lain uji:**
+
+```text
+http://IP_VM_A:8000/health
+http://IP_VM_A:8000/docs
+```
+
+Contoh: `http://10.10.1.25:8000/health`
+
+```text
+┌──────── VM A ────────┐         ┌── Laptop / App / VM B ──┐
+│ uvicorn 0.0.0.0:8000 │ ◄─LAN─ │ GET/POST http://IP:8000 │
+│ Gemini / Clairic     │         │ (bukan localhost!)      │
+└──────────────────────┘         └─────────────────────────┘
+```
+
+### Level C — expose ke internet (hati-hati)
+
+API ini **belum punya API key / login bawaan**. Jangan buka port 8000 mentah ke publik.
+
+Praktik aman:
+
+1. Tetap `uvicorn` di `127.0.0.1:8000` di VM A  
+2. Depan-i dengan **nginx / Caddy** + HTTPS  
+3. Tambah auth (Basic Auth, VPN, Cloudflare Tunnel, reverse proxy + token)  
+4. Atau akses hanya lewat **VPN kantor** (Level B di jaringan internal)
+
+---
+
+## 2) Cara consume API (aplikasi luar)
+
+**ELI5:** “consume” = aplikasi ketuk pintu dengan **HTTP request**, terima **JSON**. App **tidak perlu** tahu Clairic/Gemini — cukup base URL + path + body.
+
+### Kontrak singkat
+
+| Langkah | Yang dilakukan app |
+|---|---|
+| 1 | Simpan `BASE_URL` = `http://127.0.0.1:8000` (sama VM) **atau** `http://IP_VM_A:8000` (beda mesin) |
+| 2 | `GET {BASE_URL}/health` — harus 200 |
+| 3 | `POST` ke endpoint yang sesuai (tabel di bawah) |
+| 4 | Set `"provider": "gemini"` atau `"cloudflare"` di JSON / form |
+| 5 | Timeout client **60–180 detik** (xhigh + samples lambat) |
+| 6 | Baca JSON response (`suggestion`, `recommendation`, `ocr`, dll.) |
+
+### Endpoint
 
 | Mau apa | Method | Path | Body |
 |---|---|---|---|
 | Cek hidup | GET | `/health` | — |
-| Saran / analisis teks bebas | POST | `/api/v1/general/text` | JSON |
-| Saran + upload file | POST | `/api/v1/general` | `multipart`: `file` + `request` (JSON string) |
+| Saran / analisis teks | POST | `/api/v1/general/text` | JSON |
+| Saran + upload file | POST | `/api/v1/general` | multipart: `file` + `request` (string JSON) |
 | OCR saja | POST | `/api/v1/ocr` | multipart + `provider` |
 | HR: teks → keputusan | POST | `/api/v1/recommend` | JSON |
-| HR: PDF CV → extract + keputusan | POST | `/api/v1/analyze` | multipart: `file` + `request` |
+| HR: PDF → extract + keputusan | POST | `/api/v1/analyze` | multipart: `file` + `request` |
 
-Pilih dapur per request dengan field **`provider`**: `"gemini"` atau `"cloudflare"`. Kalau dihilangkan, pakai `DEFAULT_PROVIDER` di `.env`.
+Kalau `provider` dihilangkan → pakai `DEFAULT_PROVIDER` di `.env` VM A.
 
-### Contoh 1 — curl (teks)
+### Alur consume (gambaran)
+
+```text
+App HRIS / script / n8n / Postman
+   │
+   │  1) GET  /health
+   │  2) POST /api/v1/analyze   (atau /general/text)
+   │        header/body + optional file
+   │        provider=gemini|cloudflare
+   ▼
+VM A  uvicorn :8000
+   │
+   ▼
+Gemini agy  atau  Clairic+Clef
+   │
+   ▼
+JSON balik ke app  →  app simpan / tampilkan hasil
+```
+
+### Contoh 1 — curl teks (dari VM A pakai 127.0.0.1; dari laptop ganti IP)
 
 ```powershell
-curl -X POST http://127.0.0.1:8000/api/v1/general/text `
+$BASE = "http://127.0.0.1:8000"   # atau http://10.10.1.25:8000
+curl "$BASE/health"
+curl -X POST "$BASE/api/v1/general/text" `
   -H "Content-Type: application/json" `
   -d '{
     "purpose": "Sarankan perbaikan CV junior data analyst",
@@ -335,10 +444,11 @@ curl -X POST http://127.0.0.1:8000/api/v1/general/text `
   }'
 ```
 
-### Contoh 2 — curl (upload CV)
+### Contoh 2 — curl upload CV
 
 ```powershell
-curl -X POST http://127.0.0.1:8000/api/v1/analyze `
+$BASE = "http://127.0.0.1:8000"
+curl -X POST "$BASE/api/v1/analyze" `
   -F "file=@C:\path\to\cv.pdf" `
   -F 'request={"task":"skill_match","context":"Junior ML / Data Analyst","requirements":["Python","Machine Learning","SQL"],"threshold":0.6,"explain":true,"lang":"id","provider":"gemini"}'
 ```
@@ -346,7 +456,12 @@ curl -X POST http://127.0.0.1:8000/api/v1/analyze `
 ### Contoh 3 — JavaScript / Node (fetch)
 
 ```javascript
-const res = await fetch("http://127.0.0.1:8000/api/v1/general/text", {
+const BASE = process.env.OCR_API_BASE || "http://127.0.0.1:8000";
+
+const health = await fetch(`${BASE}/health`);
+console.log(await health.json());
+
+const res = await fetch(`${BASE}/api/v1/general/text`, {
   method: "POST",
   headers: { "Content-Type": "application/json" },
   body: JSON.stringify({
@@ -364,9 +479,11 @@ console.log(data.suggestion ?? data);
 ### Contoh 4 — Python (requests) + file
 
 ```python
-import json, requests
+import json, os, requests
 
-url = "http://127.0.0.1:8000/api/v1/analyze"
+BASE = os.environ.get("OCR_API_BASE", "http://127.0.0.1:8000")
+print(requests.get(f"{BASE}/health", timeout=30).json())
+
 request = {
     "task": "skill_match",
     "context": "Junior ML / Data Analyst",
@@ -378,7 +495,7 @@ request = {
 }
 with open("cv.pdf", "rb") as f:
     r = requests.post(
-        url,
+        f"{BASE}/api/v1/analyze",
         files={"file": ("cv.pdf", f, "application/pdf")},
         data={"request": json.dumps(request)},
         timeout=300,
@@ -387,25 +504,27 @@ r.raise_for_status()
 print(r.json())
 ```
 
-### Contoh 5 — aplikasi luar di server lain
+### Contoh 5 — set di aplikasi luar (Laravel / Nest / n8n / dll.)
 
-1. Jalankan uvicorn dengan `--host 0.0.0.0`.
-2. Di app (Laravel, Nest, mobile, n8n, dll.) set base URL:
-   ```text
-   http://IP_MESIN_API:8000
-   ```
-3. Panggil endpoint sama seperti di atas.
-4. Timeout client disarankan **≥ 60–180 detik** (Gemini xhigh + samples bisa lama).
-5. Belum ada auth bawaan di API ini — kalau expose ke internet, taruh di balik VPN / reverse proxy + auth sendiri.
+Di config app konsumen:
 
-### Contoh 6 — Claude Code lewat MCP
+```env
+OCR_API_BASE=http://10.10.1.25:8000
+```
 
-Lihat langkah lengkap: [Step-by-step: VM — sambungkan API kita dengan Claude](#step-by-step-vm--sambungkan-api-kita-dengan-claude).
+Lalu setiap call:
+
+1. `GET {OCR_API_BASE}/health`
+2. `POST {OCR_API_BASE}/api/v1/...` seperti contoh di atas  
+3. Timeout panjang; handle HTTP 429 (Cloudflare neurons) / 502 (agy timeout)
+
+### Contoh 6 — Claude di VM A (bukan HTTP, tapi “consume” lewat MCP)
+
+Claude Code di VM A memanggil tool → pipeline lokal (sama dapur dengan API).  
+Langkah: [Step-by-step di VM A](#step-by-step-di-vm-a-kode--geminiclef--claude-satu-mesin).
 
 ```text
-Claude Code → tool analyze_cv / ocr_document / general_suggest
-           → pipeline Gemini atau Clairic+Clef
-           → jawaban ke chat
+Claude Code (VM A) → MCP tool → Gemini / Clairic+Clef (VM A) → jawaban chat
 ```
 
 ---
@@ -449,11 +568,12 @@ Hasil banding + cost: [benchmark.md](benchmark.md).
 
 ---
 
-## Checklist “sudah siap”
+## Checklist “sudah siap” (semua di VM A)
 
-- [ ] Pilih mode: **cuma Gemini** / **cuma Clairic+Clef** / **+ Claude**
-- [ ] `.venv` + `pip install -r requirements.txt` + `.env`
-- [ ] Backend: `agy` OK **atau** Cloudflare token OK
-- [ ] Kalau Claude: Claude Code login + `claude mcp list` tampil `ocr-clef`
-- [ ] `uvicorn` di `:8000` (untuk HTTP) + `/health` OK
-- [ ] Satu hit sukses: curl / Swagger / app luar / tool Claude
+- [ ] Kode + `.venv` + `.env` ada di **VM A**
+- [ ] Mode dipilih: **cuma Gemini** / **cuma Clairic+Clef** / **+ Claude** (semua komponen di VM A)
+- [ ] Backend di VM A: `agy` OK **dan/atau** Cloudflare token OK
+- [ ] Kalau Claude: Claude Code **di VM A** + `claude mcp list` → `ocr-clef`
+- [ ] API di-expose: Level A (`127.0.0.1`) atau Level B (`0.0.0.0` + firewall + IP)
+- [ ] Dari VM A: `curl http://127.0.0.1:8000/health` OK
+- [ ] Satu consume sukses: curl / app luar / tool Claude (pakai `BASE_URL` yang benar)
