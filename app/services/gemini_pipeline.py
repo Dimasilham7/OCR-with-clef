@@ -38,6 +38,25 @@ from app.services.recommend import RecommendationService, normalize_answers
 logger = logging.getLogger(__name__)
 
 
+def _local_file_text(filename: str, content: bytes) -> str:
+    """Best-effort local text extraction so Antigravity need not open files via tools."""
+    lower = (filename or "").lower()
+    try:
+        if lower.endswith(".pdf") or content[:4] == b"%PDF":
+            import pymupdf
+
+            doc = pymupdf.open(stream=content, filetype="pdf")
+            try:
+                return "\n".join(page.get_text() for page in doc).strip()
+            finally:
+                doc.close()
+        if lower.endswith((".txt", ".md", ".csv", ".json", ".html", ".htm")):
+            return content.decode("utf-8", errors="replace").strip()
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Local text extract failed for %s: %s", filename, exc)
+    return ""
+
+
 def _schema_prompt_fields(document_type: str | None) -> dict[str, Any]:
     fields = fields_for_document_type(document_type or "auto")
     # Drop internal-only keys if any; keep instructions for the model
@@ -219,28 +238,38 @@ class GeminiPipeline:
         document_type_hint: str | None = "auto",
     ) -> OcrResult:
         schema = _schema_prompt_fields(document_type_hint)
+        # Antigravity agent mode often cannot open local files (tool hooks). Prefer
+        # local text-layer extraction, then ask the model to structure the text.
+        local_text = (text or "").strip()
+        warnings: list[str] = []
+        if content is not None and not local_text:
+            local_text = _local_file_text(filename or "upload.bin", content)
+            if not local_text:
+                warnings.append(
+                    "No local text layer found; Antigravity may not be able to open binary files"
+                )
+
         prompt = (
-            "You are a document extraction engine. Read the attached document "
-            "(or the text below) and return ONLY a JSON object whose keys match "
-            "this schema. Use null for missing values. For list fields return arrays of strings.\n\n"
+            "You are a document extraction engine. Read the DOCUMENT TEXT below "
+            "and return ONLY a JSON object whose keys match this schema. "
+            "Use null for missing values. For list fields return arrays of strings.\n\n"
             f"Schema:\n{json.dumps(schema, ensure_ascii=False)}\n\n"
             "Also include key \"document_type\" with one of: "
             "cv, memo, certificate, contract, payslip, leave_request, other.\n"
+            "Do not call tools. Answer from the provided text only.\n"
         )
-        if text.strip():
-            prompt += f"\nDocument text:\n\"\"\"\n{text[:20000]}\n\"\"\"\n"
-
-        files = None
-        if content is not None:
-            files = [(filename or "upload.bin", content)]
+        if local_text:
+            prompt += f"\nDOCUMENT TEXT:\n\"\"\"\n{local_text[:20000]}\n\"\"\"\n"
+        else:
+            prompt += "\nDOCUMENT TEXT: (empty)\n"
 
         try:
-            data = await self.client.run_json(prompt, files=files)
+            # Pass text only — avoid file-path tool use under Antigravity hooks
+            data = await self.client.run_json(prompt, files=None)
         except GeminiCliError:
             raise
         except Exception as exc:  # noqa: BLE001
             raise GeminiCliError(str(exc), status_code=502) from exc
-
         values = {k: v for k, v in data.items() if not str(k).startswith("_")}
         doc_type = str(
             values.get("document_type")
@@ -252,13 +281,15 @@ class GeminiPipeline:
         if not readable.strip() and text.strip():
             readable = text.strip()
 
+        if not readable.strip() and local_text:
+            readable = local_text
         return OcrResult(
             method="gemini_cli",
             pages=[],
             full_text=readable,
             fields=values,
             document_type=DocumentTypeResult(value=doc_type),
-            warnings=[],
+            warnings=warnings,
         )
 
     async def decide(
@@ -280,6 +311,7 @@ class GeminiPipeline:
         q_prompt = (
             "You are a calibrated decision model. Given the document STATE and QUESTIONS, "
             "answer EVERY question id. Return ONLY JSON object mapping question id -> answer.\n"
+            "Do not call tools. Do not explain. JSON only.\n"
             "Answer formats:\n"
             "- noul: number 0..1 (probability the statement is true / present)\n"
             "- choice: {\"choice\": \"<criteria_key>\", \"probabilities\": {key: float}}\n"

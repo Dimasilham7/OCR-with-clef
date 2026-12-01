@@ -53,21 +53,25 @@ class AntigravityCliClient:
         return shutil.which(path) is not None
 
     def logged_in(self) -> bool:
-        """Best-effort: token file under ~/.gemini/antigravity-cli/."""
+        """Best-effort: Antigravity stores OAuth in OS keyring; look for local session traces."""
         home = Path.home() / ".gemini" / "antigravity-cli"
+        if not home.is_dir():
+            return False
         for name in (
             "antigravity-oauth-token",
             "oauth_creds.json",
             "credentials.json",
             "state.json",
+            "settings.json",
+            "conversation_summaries.db",
+            "jetski_state.pbtxt",
         ):
             if (home / name).exists():
                 return True
-        # Windows may store only in Credential Manager — treat binary+successful
-        # prior use as soft; health still reports available=False until probe.
         return False
 
     def available(self) -> bool:
+        # On Windows, token lives in Credential Manager; settings/session files imply login done.
         return self.binary_available() and self.logged_in()
 
     async def run(
