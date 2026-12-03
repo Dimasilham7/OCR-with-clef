@@ -12,8 +12,8 @@ def test_health(client):
     assert "cloudflare_configured" not in body
 
 
-def test_root_lists_only_gemini(client):
-    assert client.get("/").json()["providers"] == ["gemini"]
+def test_root_lists_providers(client):
+    assert client.get("/").json()["providers"] == ["gemini", "claude"]
 
 
 def test_cloudflare_provider_rejected(client, fake_gemini):

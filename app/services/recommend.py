@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from app.schemas import AnalyzeRequest, RecommendationResult
+from app.schemas import AnalyzeRequest, RecommendationResult, RoleFit
 from app.services.questions import QuestionBuilder
 
 
@@ -108,7 +108,16 @@ class RecommendationService:
         missing: list[str] = []
         details: dict[str, Any] = {}
 
+        role_scores: dict[str, float] = {}
+        role_names = {q: n for q, n in skill_meta.items() if q.startswith("role_")}
+
         for qid, skill in skill_meta.items():
+            if qid in role_names:
+                prob = (answers.get(qid) or {}).get("probability")
+                if prob is not None:
+                    role_scores[skill] = float(prob)
+                    details[qid] = {"role": skill, "probability": float(prob)}
+                continue
             ans = answers.get(qid) or {}
             prob = ans.get("probability")
             if prob is None and isinstance(ans.get("raw"), (int, float)):
@@ -180,7 +189,30 @@ class RecommendationService:
             elif not matched and missing:
                 decision = "not_recommended"
 
+        recommended_roles: list[RoleFit] = []
+        best_role: str | None = None
+        if role_names:
+            ranked = sorted(role_scores.items(), key=lambda kv: kv[1], reverse=True)
+            recommended_roles = [
+                RoleFit(role=r, fit_probability=p, rank=i + 1)
+                for i, (r, p) in enumerate(ranked)
+            ]
+            chosen = (answers.get("best_role") or {}).get("value")
+            if chosen:
+                chosen = str(chosen)
+                if f"role_{chosen}" in role_names:
+                    best_role = role_names[f"role_{chosen}"]
+                elif chosen in role_names:
+                    best_role = role_names[chosen]
+                elif chosen in role_names.values():
+                    best_role = chosen
+            if best_role is None and ranked:
+                best_role = ranked[0][0]
+
         return RecommendationResult(
+            best_role=best_role,
+            role_scores=role_scores,
+            recommended_roles=recommended_roles,
             decision=decision,
             decision_probabilities=decision_probs,
             fit_score=fit_score,

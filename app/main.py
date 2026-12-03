@@ -17,9 +17,9 @@ logging.basicConfig(
 app = FastAPI(
     title="OCR + Recommendation API",
     description=(
-        "Extract documents and decide with Gemini (Antigravity CLI OAuth, self-consistency), "
-        "and generate short or long-form suggestions. "
-        "Includes HR templates plus a general-purpose /api/v1/general endpoint."
+        "Extract documents and decide with Gemini (Antigravity CLI OAuth) or "
+        "Claude (Claude Code CLI login), plus long-form suggestions. "
+        "Includes HR templates and /api/v1/general."
     ),
     version=__version__,
 )
@@ -49,5 +49,5 @@ async def root() -> dict[str, object]:
             "general": "/api/v1/general",
             "general_text": "/api/v1/general/text",
         },
-        "providers": ["gemini"],
+        "providers": ["gemini", "claude"],
     }

@@ -9,6 +9,7 @@ from pydantic import BaseModel, Field, field_validator
 class TaskType(str, Enum):
     auto = "auto"
     skill_match = "skill_match"
+    position_recommend = "position_recommend"
     memo_triage = "memo_triage"
     custom = "custom"
 
@@ -20,8 +21,18 @@ class Provider(str, Enum):
 
 class AnalyzeRequest(BaseModel):
     task: TaskType = TaskType.auto
-    context: str = ""
-    requirements: list[str] = Field(default_factory=list)
+    context: str = Field(
+        default="",
+        description="Target job/role/team context (any domain). Optional.",
+    )
+    requirements: list[str] = Field(
+        default_factory=list,
+        description="Skills/requirements to check, any domain (engineering, sales, finance, HR, ...).",
+    )
+    target_roles: list[str] = Field(
+        default_factory=list,
+        description="Positions to score the candidate against; empty with task=position_recommend uses a default catalog.",
+    )
     custom_questions: dict[str, Any] = Field(default_factory=dict)
     threshold: float = Field(default=0.6, ge=0.0, le=1.0)
     explain: bool = True
@@ -32,7 +43,7 @@ class AnalyzeRequest(BaseModel):
         description="gemini (Antigravity CLI) or claude (Claude Code CLI). Default from DEFAULT_PROVIDER.",
     )
 
-    @field_validator("requirements")
+    @field_validator("requirements", "target_roles")
     @classmethod
     def strip_requirements(cls, value: list[str]) -> list[str]:
         return [item.strip() for item in value if item and item.strip()]
@@ -66,7 +77,16 @@ class OcrResult(BaseModel):
     warnings: list[str] = Field(default_factory=list)
 
 
+class RoleFit(BaseModel):
+    role: str
+    fit_probability: float
+    rank: int
+
+
 class RecommendationResult(BaseModel):
+    best_role: str | None = None
+    role_scores: dict[str, float] = Field(default_factory=dict)
+    recommended_roles: list[RoleFit] = Field(default_factory=list)
     decision: str | None = None
     decision_probabilities: dict[str, float] | None = None
     fit_score: float | None = None

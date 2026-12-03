@@ -420,6 +420,7 @@ class GeminiPipeline:
             task=request.task,
             context=request.context,
             requirements=request.requirements,
+            target_roles=request.target_roles,
             custom_questions=request.custom_questions,
             document_type_hint=(
                 ocr.document_type.value if ocr.document_type else None
@@ -430,6 +431,7 @@ class GeminiPipeline:
             ocr_text=ocr.full_text,
             context=request.context,
             requirements=request.requirements,
+            target_roles=request.target_roles,
             fields=ocr.fields,
         )
         raw_answers, calibration = await self.decide(questions=questions, state=state)

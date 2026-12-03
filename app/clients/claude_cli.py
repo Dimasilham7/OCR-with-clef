@@ -60,8 +60,19 @@ class ClaudeCliClient:
         return Path(path).is_file() or shutil.which(path) is not None
 
     def logged_in(self) -> bool:
-        """Best-effort: Claude Code keeps its login in ~/.claude/.credentials.json on Linux."""
-        return (Path.home() / ".claude" / ".credentials.json").exists()
+        """Best-effort login detection across Linux / Windows Claude Code layouts."""
+        home = Path.home()
+        candidates = [
+            home / ".claude" / ".credentials.json",
+            home / ".claude" / "credentials.json",
+            home / ".config" / "claude" / ".credentials.json",
+        ]
+        # Windows: %USERPROFILE%\.claude\… and roaming AppData
+        appdata = os.environ.get("APPDATA") or ""
+        if appdata:
+            candidates.append(Path(appdata) / "claude" / ".credentials.json")
+            candidates.append(Path(appdata) / "Claude" / "credentials.json")
+        return any(p.exists() for p in candidates)
 
     def available(self) -> bool:
         return self.binary_available() and self.logged_in()

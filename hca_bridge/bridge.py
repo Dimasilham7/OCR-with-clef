@@ -14,7 +14,6 @@ Config by environment (or hca_bridge/bridge.env): see DEFAULTS below.
 
 from __future__ import annotations
 
-import fcntl
 import json
 import os
 import re
@@ -26,6 +25,11 @@ import urllib.request
 import uuid
 from datetime import datetime
 from pathlib import Path
+
+try:
+    import fcntl  # Unix single-instance lock
+except ImportError:  # Windows / non-Unix
+    fcntl = None  # type: ignore[assignment]
 
 ROOT = Path(__file__).resolve().parent
 DEFAULTS = {
@@ -348,15 +352,33 @@ def main() -> None:
         return
     LOG_DIR.mkdir(exist_ok=True)
     lock = open(LOG_DIR / "bridge.lock", "w")
+    if fcntl is not None:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return
+    else:
+        # Windows: exclusive create of a sentinel lock file (best-effort)
+        win_lock = LOG_DIR / "bridge.lock.win"
+        try:
+            fd = os.open(str(win_lock), os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+            os.write(fd, str(os.getpid()).encode())
+            os.close(fd)
+        except FileExistsError:
+            return
     try:
-        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except BlockingIOError:
-        return
-    sudo(["find", f"{Q}/processing", "-name", "*.json", "-mmin", f"+{CFG['STUCK_MIN']}",
-          "-exec", "mv", "-t", f"{Q}/queue", "{}", "+"], check=False)
-    for name in list_queue(int(CFG["MAX_PER_RUN"])):
-        if SAFE.match(name) and claim(name):
-            process(name)
+        sudo(["find", f"{Q}/processing", "-name", "*.json", "-mmin", f"+{CFG['STUCK_MIN']}",
+              "-exec", "mv", "-t", f"{Q}/queue", "{}", "+"], check=False)
+        for name in list_queue(int(CFG["MAX_PER_RUN"])):
+            if SAFE.match(name) and claim(name):
+                process(name)
+    finally:
+        if fcntl is None:
+            try:
+                (LOG_DIR / "bridge.lock.win").unlink(missing_ok=True)
+            except OSError:
+                pass
+        lock.close()
 
 
 if __name__ == "__main__":

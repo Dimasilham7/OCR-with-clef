@@ -41,18 +41,37 @@ async def ocr_document(
 async def analyze_cv(
     path: str,
     requirements: list[str] | None = None,
-    context: str = "Junior Machine Learning / Data Analyst",
+    context: str = "",
+    target_roles: list[str] | None = None,
+    task: str = "auto",
     provider: str = "gemini",
     threshold: float = 0.6,
     explain: bool = True,
     lang: str = "id",
 ) -> dict[str, Any]:
-    """Analyze a CV/PDF for skill match and hiring recommendation."""
+    """Analyze a CV/PDF (any job family): multi-position recommendation or skill match.
+
+    task: auto | position_recommend | skill_match. With auto, target_roles -> position_recommend,
+    requirements/context -> skill_match, otherwise a default role catalog is scored.
+    """
     filename, content = _read_file(path)
+    roles = target_roles or []
+    reqs = requirements or []
+    task_norm = (task or "auto").strip().lower()
+    if task_norm == "auto":
+        if roles:
+            task_type = TaskType.position_recommend
+        elif reqs or (context or "").strip():
+            task_type = TaskType.skill_match
+        else:
+            task_type = TaskType.auto
+    else:
+        task_type = TaskType(task_norm)
     req = AnalyzeRequest(
-        task=TaskType.skill_match,
+        task=task_type,
         context=context,
-        requirements=requirements or ["Python", "Machine Learning"],
+        requirements=reqs,
+        target_roles=roles,
         threshold=threshold,
         explain=explain,
         lang=lang,

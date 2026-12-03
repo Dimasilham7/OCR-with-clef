@@ -73,6 +73,7 @@ async def recommend_only(body: RecommendRequest) -> AnalyzeResponse:
             task=body.task,
             context=body.context,
             requirements=body.requirements,
+            target_roles=body.target_roles,
             custom_questions=body.custom_questions,
             document_type_hint=body.document_type_hint
             or (ocr.document_type.value if ocr.document_type else None),
@@ -82,6 +83,7 @@ async def recommend_only(body: RecommendRequest) -> AnalyzeResponse:
             ocr_text=ocr.full_text,
             context=body.context,
             requirements=body.requirements,
+            target_roles=body.target_roles,
             fields=ocr.fields,
         )
         raw_answers, calibration = await pipeline.decide(questions=questions, state=state)
