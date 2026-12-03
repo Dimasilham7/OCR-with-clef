@@ -14,8 +14,8 @@ class TaskType(str, Enum):
 
 
 class Provider(str, Enum):
-    cloudflare = "cloudflare"
     gemini = "gemini"
+    claude = "claude"
 
 
 class AnalyzeRequest(BaseModel):
@@ -29,7 +29,7 @@ class AnalyzeRequest(BaseModel):
     extract_fields: bool = True
     provider: Provider | None = Field(
         default=None,
-        description="cloudflare (Clairic+Clef) or gemini (Gemini CLI). Default from DEFAULT_PROVIDER.",
+        description="gemini (Antigravity CLI) or claude (Claude Code CLI). Default from DEFAULT_PROVIDER.",
     )
 
     @field_validator("requirements")
@@ -98,9 +98,9 @@ class AnalyzeResponse(BaseModel):
 class HealthResponse(BaseModel):
     status: str
     version: str
-    cloudflare_configured: bool
     gemini_cli_available: bool = False
-    default_provider: str = "cloudflare"
+    claude_cli_available: bool = False
+    default_provider: str = "gemini"
 
 
 class GeneralRequest(BaseModel):
@@ -118,11 +118,11 @@ class GeneralRequest(BaseModel):
     )
     options: list[str] = Field(
         default_factory=list,
-        description="Optional choices to rank/pick (Clef choice)",
+        description="Optional choices to rank/pick",
     )
     checklist: list[str] = Field(
         default_factory=list,
-        description="Optional checklist items to score presence (Clef noul)",
+        description="Optional checklist items to score presence",
     )
     custom_questions: dict[str, Any] = Field(default_factory=dict)
     output_style: str = Field(
@@ -137,7 +137,7 @@ class GeneralRequest(BaseModel):
     temperature: float = Field(default=0.4, ge=0.0, le=1.0)
     provider: Provider | None = Field(
         default=None,
-        description="cloudflare or gemini. Default from DEFAULT_PROVIDER.",
+        description="gemini (Antigravity CLI) or claude (Claude Code CLI). Default from DEFAULT_PROVIDER.",
     )
 
     @field_validator("options", "checklist")

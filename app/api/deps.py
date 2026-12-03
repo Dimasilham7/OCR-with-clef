@@ -4,22 +4,12 @@ from functools import lru_cache
 from typing import Any
 
 from app.clients.antigravity_cli import AntigravityCliClient
-from app.clients.cloudflare import CloudflareAIClient
+from app.clients.claude_cli import ClaudeCliClient
 from app.clients.gemini import GeminiClient
 from app.clients.gemini_cli import GeminiCliClient
 from app.config import get_settings
 from app.schemas import Provider
-from app.services.explain import ExplanationService
-from app.services.fields import FieldExtractionService
-from app.services.general import GeneralService
 from app.services.gemini_pipeline import GeminiPipeline
-from app.services.ocr import OcrService
-from app.services.recommend import RecommendationService
-
-
-@lru_cache
-def get_client() -> CloudflareAIClient:
-    return CloudflareAIClient(get_settings())
 
 
 @lru_cache
@@ -49,42 +39,38 @@ def get_gemini_client() -> Any:
     return agy
 
 
-def get_ocr_service() -> OcrService:
-    return OcrService(get_client(), get_settings())
+@lru_cache
+def get_claude_client() -> ClaudeCliClient:
+    """Claude Code CLI using the Claude login of the OS user running the API."""
+    return ClaudeCliClient(get_settings())
 
 
-def get_field_service() -> FieldExtractionService:
-    return FieldExtractionService(get_client())
-
-
-def get_recommend_service() -> RecommendationService:
-    return RecommendationService(get_client())
-
-
-def get_explain_service() -> ExplanationService:
-    return ExplanationService(get_client())
-
-
-def get_general_service() -> GeneralService:
-    return GeneralService(get_client())
+def get_pipeline(provider: Provider | str | None = None) -> GeminiPipeline:
+    """Pipeline for the requested provider (default from DEFAULT_PROVIDER)."""
+    resolved = resolve_provider(provider)
+    client = get_claude_client() if resolved == Provider.claude else get_gemini_client()
+    return GeminiPipeline(client, get_settings())
 
 
 def get_gemini_pipeline() -> GeminiPipeline:
-    return GeminiPipeline(get_gemini_client(), get_settings())
+    """Backward-compatible name: pipeline for the default provider."""
+    return get_pipeline(None)
 
 
 def resolve_provider(explicit: Provider | str | None) -> Provider:
-    if explicit is None or explicit == "":
-        raw = (get_settings().default_provider or "cloudflare").strip().lower()
-        return Provider.gemini if raw == "gemini" else Provider.cloudflare
-    if isinstance(explicit, Provider):
-        return explicit
-    raw = str(explicit).strip().lower()
-    return Provider.gemini if raw == "gemini" else Provider.cloudflare
+    """Served providers: gemini, claude. Anything else is rejected."""
+    raw = explicit.value if isinstance(explicit, Provider) else (explicit or "")
+    raw = str(raw).strip().lower() or (get_settings().default_provider or "gemini").strip().lower()
+    try:
+        return Provider(raw)
+    except ValueError:
+        raise ValueError(
+            f"Unsupported provider '{raw}'. Available: {', '.join(p.value for p in Provider)}"
+        ) from None
 
 
 def reset_singletons() -> None:
     """Test helper to clear cached client/settings."""
-    get_client.cache_clear()
     get_gemini_client.cache_clear()
+    get_claude_client.cache_clear()
     get_settings.cache_clear()

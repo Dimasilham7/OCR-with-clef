@@ -1,9 +1,7 @@
 from __future__ import annotations
 
-import base64
 from typing import Any
 
-from app.clients.cloudflare import CloudflareAIClient
 from app.schemas import AnalyzeRequest, RecommendationResult
 from app.services.questions import QuestionBuilder
 
@@ -93,59 +91,10 @@ def normalize_answers(raw_answers: dict[str, Any]) -> dict[str, Any]:
 
 
 class RecommendationService:
-    def __init__(self, client: CloudflareAIClient) -> None:
-        self.client = client
+    """Aggregate normalized decide answers into a RecommendationResult (provider-agnostic)."""
+
+    def __init__(self) -> None:
         self.builder = QuestionBuilder()
-
-    async def recommend(
-        self,
-        *,
-        request: AnalyzeRequest,
-        ocr_text: str,
-        fields: dict[str, Any] | None = None,
-        images: list[tuple[bytes, str]] | None = None,
-        document_type_hint: str | None = None,
-    ) -> tuple[RecommendationResult, dict[str, Any], dict[str, str], dict[str, Any]]:
-        """
-        Returns (recommendation, raw_answers, skill_meta, normalized_answers).
-        """
-        questions, meta = self.builder.build(
-            task=request.task,
-            context=request.context,
-            requirements=request.requirements,
-            custom_questions=request.custom_questions,
-            document_type_hint=document_type_hint,
-            include_evidence=True,
-        )
-        state = self.builder.build_state(
-            ocr_text=ocr_text,
-            context=request.context,
-            requirements=request.requirements,
-            fields=fields,
-        )
-
-        clef_images: list[dict[str, str]] = []
-        for img_bytes, ctype in (images or [])[:4]:
-            clef_images.append(
-                {
-                    "content_type": ctype,
-                    "base64": base64.b64encode(img_bytes).decode("ascii"),
-                }
-            )
-
-        result = await self.client.run_clef(
-            state=state,
-            questions=questions,
-            images=clef_images or None,
-        )
-        raw_answers = result.get("answers") or {}
-        normalized = normalize_answers(raw_answers)
-        recommendation = self.aggregate(
-            request=request,
-            answers=normalized,
-            skill_meta=meta,
-        )
-        return recommendation, raw_answers, meta, normalized
 
     def aggregate(
         self,

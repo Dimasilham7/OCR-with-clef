@@ -20,7 +20,7 @@ def test_normalize_and_aggregate_skill_match():
         },
     }
     answers = normalize_answers(raw)
-    service = RecommendationService.__new__(RecommendationService)
+    service = RecommendationService()
     result = service.aggregate(
         request=AnalyzeRequest(
             task=TaskType.skill_match,
