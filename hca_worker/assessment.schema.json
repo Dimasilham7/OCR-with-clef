@@ -1,0 +1,41 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["criteria", "recommendation", "matched_requirements", "missing_requirements", "strengths", "gaps", "risks", "summary", "evidence", "confidence"],
+  "properties": {
+    "criteria": {
+      "type": "array",
+      "description": "One entry per criteria group from standard.weights, same group names.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["group", "score", "reason"],
+        "properties": {
+          "group": { "type": "string" },
+          "score": { "type": "integer", "minimum": 0, "maximum": 100 },
+          "reason": { "type": "string" }
+        }
+      }
+    },
+    "recommendation": { "type": "string", "enum": ["strongly_recommend", "consider", "not_recommended"] },
+    "matched_requirements": { "type": "array", "items": { "type": "string" } },
+    "missing_requirements": { "type": "array", "items": { "type": "string" } },
+    "strengths": { "type": "array", "items": { "type": "string" } },
+    "gaps": { "type": "array", "items": { "type": "string" } },
+    "risks": { "type": "array", "items": { "type": "string" } },
+    "summary": { "type": "string" },
+    "evidence": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["quote", "criterion"],
+        "properties": {
+          "quote": { "type": "string" },
+          "criterion": { "type": "string" }
+        }
+      }
+    },
+    "confidence": { "type": "string", "enum": ["low", "medium", "high"] }
+  }
+}

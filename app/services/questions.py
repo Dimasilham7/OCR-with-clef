@@ -6,6 +6,26 @@ from typing import Any
 from app.schemas import TaskType
 
 MAX_QUESTIONS = 64
+MAX_ROLES_FOR_RECOMMEND = 16
+
+DEFAULT_ROLE_CATALOG: list[str] = [
+    "Software / Backend Engineer",
+    "Frontend / Mobile Developer",
+    "Data Analyst",
+    "Data Scientist / ML Engineer",
+    "DevOps Engineer",
+    "QA Engineer",
+    "Product Manager",
+    "UI/UX Designer",
+    "Business Analyst",
+    "Project Manager",
+    "Marketing Specialist",
+    "Finance / Accounting Specialist",
+    "HR Specialist",
+    "Sales Executive",
+    "Customer Success Specialist",
+    "Operations Specialist",
+]
 QUESTION_ID_RE = re.compile(r"^[A-Za-z0-9_.-]{1,100}$")
 
 DOC_TYPE_CRITERIA = {
@@ -63,6 +83,7 @@ class QuestionBuilder:
         task: TaskType | str,
         context: str = "",
         requirements: list[str] | None = None,
+        target_roles: list[str] | None = None,
         custom_questions: dict[str, Any] | None = None,
         document_type_hint: str | None = None,
         include_evidence: bool = True,
@@ -72,6 +93,7 @@ class QuestionBuilder:
         """
         task_value = task.value if isinstance(task, TaskType) else str(task)
         requirements = requirements or []
+        target_roles = target_roles or []
         custom_questions = custom_questions or {}
         meta: dict[str, str] = {}
 
@@ -84,8 +106,12 @@ class QuestionBuilder:
             core, evidence = self._memo_triage(context)
         elif task_value == TaskType.skill_match.value:
             core, evidence, meta = self._skill_match(context, requirements)
+        elif task_value == TaskType.position_recommend.value:
+            core, evidence, meta = self._position_recommend(context, target_roles, requirements)
         else:  # auto
-            core, evidence, meta = self._auto(context, requirements, document_type_hint)
+            core, evidence, meta = self._auto(
+                context, requirements, document_type_hint, target_roles
+            )
 
         # Merge custom questions into core
         for key, value in custom_questions.items():
@@ -101,6 +127,7 @@ class QuestionBuilder:
         ocr_text: str,
         context: str = "",
         requirements: list[str] | None = None,
+        target_roles: list[str] | None = None,
         fields: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         state: dict[str, Any] = {
@@ -110,6 +137,8 @@ class QuestionBuilder:
             state["context"] = context
         if requirements:
             state["requirements"] = requirements
+        if target_roles:
+            state["target_roles"] = target_roles
         if fields:
             # Drop internal keys
             state["extracted_fields"] = {
@@ -122,6 +151,7 @@ class QuestionBuilder:
         context: str,
         requirements: list[str],
         document_type_hint: str | None,
+        target_roles: list[str] | None = None,
     ) -> tuple[dict[str, Any], dict[str, Any], dict[str, str]]:
         core: dict[str, Any] = {
             "document_type": {
@@ -133,10 +163,21 @@ class QuestionBuilder:
                 "criteria": DOC_TYPE_CRITERIA,
             }
         }
-        if requirements:
+        hint = (document_type_hint or "").strip().lower()
+        if target_roles:
+            role_core, role_evidence, meta = self._position_recommend(
+                context, target_roles, requirements
+            )
+            core.update(role_core)
+            return core, role_evidence, meta
+        if requirements or (context or "").strip():
             skill_core, skill_evidence, meta = self._skill_match(context, requirements)
             core.update(skill_core)
             return core, skill_evidence, meta
+        if hint in {"cv", "auto"}:
+            role_core, role_evidence, meta = self._position_recommend(context, [], requirements)
+            core.update(role_core)
+            return core, role_evidence, meta
 
         # General HR usefulness questions when no requirements given
         core["action_needed"] = {
@@ -163,7 +204,7 @@ class QuestionBuilder:
         evidence: dict[str, Any] = {}
         meta: dict[str, str] = {}
 
-        ctx = context or "Evaluate candidate fit against the listed requirements."
+        ctx = context or "Evaluate candidate fit for the target job (any job family) against the listed requirements."
 
         for req in requirements:
             sid = slugify(req, fallback="skill")
@@ -241,8 +282,63 @@ class QuestionBuilder:
         }
         return core, evidence, meta
 
-    def _memo_triage(
-        self, context: str
+    def _position_recommend(
+        self,
+        context: str,
+        target_roles: list[str],
+        requirements: list[str] | None = None,
+    ) -> tuple[dict[str, Any], dict[str, Any], dict[str, str]]:
+        """Score a CV against several positions (any domain) and pick the best."""
+        requirements = requirements or []
+        roles: list[str] = []
+        seen: set[str] = set()
+        for r in (target_roles or DEFAULT_ROLE_CATALOG):
+            r = (r or "").strip()
+            if r and r.lower() not in seen:
+                seen.add(r.lower())
+                roles.append(r)
+        roles = roles[:MAX_ROLES_FOR_RECOMMEND]
+
+        ctx = context or "General job-fit assessment across positions."
+        req_txt = f" Key requirements: {', '.join(requirements)}." if requirements else ""
+
+        core: dict[str, Any] = {}
+        meta: dict[str, str] = {}
+        best_criteria: dict[str, str] = {}
+        for role in roles:
+            sid = slugify(role, fallback="role")
+            base = sid
+            n = 2
+            while f"role_{sid}" in core:
+                sid = f"{base}_{n}"
+                n += 1
+            qid = f"role_{sid}"
+            meta[qid] = role
+            best_criteria[sid] = role
+            core[qid] = {
+                "type": "noul",
+                "instructions": (
+                    f"Based on the CV and context ({ctx}),{req_txt} is this candidate "
+                    f"a good fit for the position '{role}'?"
+                ),
+                "criteria": {
+                    "true": f"Skills and experience fit {role}",
+                    "false": f"Weak fit for {role}",
+                },
+            }
+        core["best_role"] = {
+            "type": "choice",
+            "instructions": f"Which single position is the best fit for this candidate? Context: {ctx}",
+            "criteria": best_criteria,
+        }
+        core["overall_fit"] = {
+            "type": "score",
+            "instructions": f"Overall employability for the best-fitting position. Context: {ctx}",
+            "criteria": ["Poor fit", "Weak fit", "Moderate fit", "Strong fit", "Excellent fit"],
+        }
+        return core, {}, meta
+
+    def _memo_triage(        self, context: str
     ) -> tuple[dict[str, Any], dict[str, Any]]:
         ctx = context or "Triage this internal memo for HR/operations."
         core: dict[str, Any] = {

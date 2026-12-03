@@ -225,9 +225,14 @@ class GeminiPipeline:
         self.client = client
         self.settings = settings or get_settings()
         self.builder = QuestionBuilder()
-        # reuse aggregate logic without Cloudflare client
-        self._aggregator = RecommendationService.__new__(RecommendationService)
-        self._aggregator.builder = self.builder
+        self._aggregator = RecommendationService()
+        # Provider-agnostic: any client with run/run_json works (agy, gemini CLI, claude CLI)
+        self.provider_name = getattr(client, "provider", "gemini")
+        self.default_samples = (
+            self.settings.claude_samples
+            if self.provider_name == "claude"
+            else self.settings.gemini_samples
+        )
 
     async def extract(
         self,
@@ -242,12 +247,18 @@ class GeminiPipeline:
         # local text-layer extraction, then ask the model to structure the text.
         local_text = (text or "").strip()
         warnings: list[str] = []
+        attach: list[tuple[str, bytes]] | None = None
         if content is not None and not local_text:
             local_text = _local_file_text(filename or "upload.bin", content)
             if not local_text:
-                warnings.append(
-                    "No local text layer found; Antigravity may not be able to open binary files"
-                )
+                if getattr(self.client, "reads_files", False):
+                    # Scanned PDF / image: let the model read the file itself (OCR)
+                    attach = [(filename or "upload.bin", content)]
+                    warnings.append("No local text layer; document read by the model (OCR)")
+                else:
+                    warnings.append(
+                        "No local text layer found; Antigravity may not be able to open binary files"
+                    )
 
         prompt = (
             "You are a document extraction engine. Read the DOCUMENT TEXT below "
@@ -256,16 +267,23 @@ class GeminiPipeline:
             f"Schema:\n{json.dumps(schema, ensure_ascii=False)}\n\n"
             "Also include key \"document_type\" with one of: "
             "cv, memo, certificate, contract, payslip, leave_request, other.\n"
-            "Do not call tools. Answer from the provided text only.\n"
         )
+        if attach:
+            prompt += (
+                "\nDOCUMENT: the document has no text layer. Open the attached file with the "
+                "Read tool, transcribe it, and also put the full transcribed text in key "
+                "\"body_text\". Do not use any other tool.\n"
+            )
+        else:
+            prompt += "Do not call tools. Answer from the provided text only.\n"
         if local_text:
             prompt += f"\nDOCUMENT TEXT:\n\"\"\"\n{local_text[:20000]}\n\"\"\"\n"
-        else:
+        elif not attach:
             prompt += "\nDOCUMENT TEXT: (empty)\n"
 
         try:
-            # Pass text only — avoid file-path tool use under Antigravity hooks
-            data = await self.client.run_json(prompt, files=None)
+            # Text only unless the client can read files (scans) — avoids agy tool hooks
+            data = await self.client.run_json(prompt, files=attach)
         except GeminiCliError:
             raise
         except Exception as exc:  # noqa: BLE001
@@ -284,7 +302,7 @@ class GeminiPipeline:
         if not readable.strip() and local_text:
             readable = local_text
         return OcrResult(
-            method="gemini_cli",
+            method=f"{self.provider_name}_cli",
             pages=[],
             full_text=readable,
             fields=values,
@@ -300,7 +318,7 @@ class GeminiPipeline:
         samples: int | None = None,
         files: list[tuple[str, bytes]] | None = None,
     ) -> tuple[dict[str, Any], dict[str, Any]]:
-        n = int(samples if samples is not None else self.settings.gemini_samples)
+        n = int(samples if samples is not None else self.default_samples)
         n = max(1, min(7, n))
 
         if isinstance(state, dict):
@@ -402,6 +420,7 @@ class GeminiPipeline:
             task=request.task,
             context=request.context,
             requirements=request.requirements,
+            target_roles=request.target_roles,
             custom_questions=request.custom_questions,
             document_type_hint=(
                 ocr.document_type.value if ocr.document_type else None
@@ -412,6 +431,7 @@ class GeminiPipeline:
             ocr_text=ocr.full_text,
             context=request.context,
             requirements=request.requirements,
+            target_roles=request.target_roles,
             fields=ocr.fields,
         )
         raw_answers, calibration = await self.decide(questions=questions, state=state)
@@ -424,7 +444,7 @@ class GeminiPipeline:
         recommendation.details = {
             **(recommendation.details or {}),
             "calibration": calibration,
-            "provider": "gemini",
+            "provider": self.provider_name,
         }
 
         explanation = None
@@ -502,7 +522,7 @@ class GeminiPipeline:
                 decision.details = {
                     **(decision.details or {}),
                     "calibration": calibration,
-                    "provider": "gemini",
+                    "provider": self.provider_name,
                 }
             except Exception as exc:  # noqa: BLE001
                 warnings.append(f"Gemini decide failed: {exc}")

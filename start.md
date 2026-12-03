@@ -450,7 +450,12 @@ curl -X POST "$BASE/api/v1/general/text" `
 $BASE = "http://127.0.0.1:8000"
 curl -X POST "$BASE/api/v1/analyze" `
   -F "file=@C:\path\to\cv.pdf" `
-  -F 'request={"task":"skill_match","context":"Junior ML / Data Analyst","requirements":["Python","Machine Learning","SQL"],"threshold":0.6,"explain":true,"lang":"id","provider":"gemini"}'
+  -F 'request={"task":"skill_match","context":"Backend Engineer","requirements":["Python","SQL","Docker"],"threshold":0.6,"explain":true,"lang":"id","provider":"gemini"}'
+
+# Multi-posisi (bukan ML-only)
+curl -X POST "$BASE/api/v1/analyze" `
+  -F "file=@C:\path\to\cv.pdf" `
+  -F 'request={"task":"position_recommend","target_roles":["Backend Engineer","UI/UX Designer","Product Manager","Finance / Accounting"],"provider":"claude","explain":true,"lang":"id"}'
 ```
 
 ### Contoh 3 — JavaScript / Node (fetch)
@@ -485,13 +490,12 @@ BASE = os.environ.get("OCR_API_BASE", "http://127.0.0.1:8000")
 print(requests.get(f"{BASE}/health", timeout=30).json())
 
 request = {
-    "task": "skill_match",
-    "context": "Junior ML / Data Analyst",
-    "requirements": ["Python", "Machine Learning", "SQL"],
+    "task": "position_recommend",
+    "target_roles": ["Backend Engineer", "UI/UX Designer", "Product Manager", "Finance / Accounting"],
     "threshold": 0.6,
     "explain": True,
     "lang": "id",
-    "provider": "gemini",  # atau "cloudflare"
+    "provider": "claude",  # atau "gemini"
 }
 with open("cv.pdf", "rb") as f:
     r = requests.post(

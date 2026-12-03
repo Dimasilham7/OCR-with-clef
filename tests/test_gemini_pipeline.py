@@ -120,8 +120,6 @@ async def test_gemini_pipeline_extract_and_analyze_with_fake_runner():
         return 0, json.dumps(payload), ""
 
     settings = Settings(
-        CLOUDFLARE_ACCOUNT_ID="x",
-        CLOUDFLARE_API_TOKEN="y",
         GEMINI_SAMPLES=3,
         DEFAULT_PROVIDER="gemini",
     )

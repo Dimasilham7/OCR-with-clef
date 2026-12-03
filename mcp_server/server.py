@@ -1,4 +1,4 @@
-"""MCP server exposing OCR / analyze / general tools for Claude Code."""
+"""MCP server exposing OCR / analyze / general tools for Claude Code (provider: gemini or claude)."""
 
 from __future__ import annotations
 
@@ -7,22 +7,8 @@ from typing import Any
 
 from mcp.server.fastmcp import FastMCP
 
-from app.api.deps import (
-    get_explain_service,
-    get_gemini_pipeline,
-    get_general_service,
-    get_ocr_service,
-    get_recommend_service,
-    resolve_provider,
-)
-from app.schemas import (
-    AnalyzeRequest,
-    DocumentTypeResult,
-    GeneralRequest,
-    OcrResult,
-    Provider,
-    TaskType,
-)
+from app.api.deps import get_pipeline, resolve_provider
+from app.schemas import AnalyzeRequest, GeneralRequest, TaskType
 
 mcp = FastMCP("ocr-clef")
 
@@ -37,26 +23,17 @@ def _read_file(path: str) -> tuple[str, bytes]:
 @mcp.tool()
 async def ocr_document(
     path: str,
-    provider: str = "cloudflare",
+    provider: str = "gemini",
     document_type_hint: str = "auto",
 ) -> dict[str, Any]:
     """Extract structured fields + readable text from a document file (PDF/image)."""
     filename, content = _read_file(path)
-    prov = resolve_provider(provider)
-    if prov == Provider.gemini:
-        ocr = await get_gemini_pipeline().extract(
-            filename=filename,
-            content=content,
-            document_type_hint=document_type_hint,
-        )
-    else:
-        ocr, _ = await get_ocr_service().extract(
-            filename=filename,
-            content=content,
-            content_type=None,
-            document_type_hint=document_type_hint,
-            extract_fields=True,
-        )
+    resolve_provider(provider)
+    ocr = await get_pipeline(provider).extract(
+        filename=filename,
+        content=content,
+        document_type_hint=document_type_hint,
+    )
     return ocr.model_dump()
 
 
@@ -64,61 +41,44 @@ async def ocr_document(
 async def analyze_cv(
     path: str,
     requirements: list[str] | None = None,
-    context: str = "Junior Machine Learning / Data Analyst",
-    provider: str = "cloudflare",
+    context: str = "",
+    target_roles: list[str] | None = None,
+    task: str = "auto",
+    provider: str = "gemini",
     threshold: float = 0.6,
     explain: bool = True,
     lang: str = "id",
 ) -> dict[str, Any]:
-    """Analyze a CV/PDF for skill match and hiring recommendation."""
+    """Analyze a CV/PDF (any job family): multi-position recommendation or skill match.
+
+    task: auto | position_recommend | skill_match. With auto, target_roles -> position_recommend,
+    requirements/context -> skill_match, otherwise a default role catalog is scored.
+    """
     filename, content = _read_file(path)
+    roles = target_roles or []
+    reqs = requirements or []
+    task_norm = (task or "auto").strip().lower()
+    if task_norm == "auto":
+        if roles:
+            task_type = TaskType.position_recommend
+        elif reqs or (context or "").strip():
+            task_type = TaskType.skill_match
+        else:
+            task_type = TaskType.auto
+    else:
+        task_type = TaskType(task_norm)
     req = AnalyzeRequest(
-        task=TaskType.skill_match,
+        task=task_type,
         context=context,
-        requirements=requirements or ["Python", "Machine Learning"],
+        requirements=reqs,
+        target_roles=roles,
         threshold=threshold,
         explain=explain,
         lang=lang,
         provider=resolve_provider(provider),
     )
-    prov = resolve_provider(provider)
-    if prov == Provider.gemini:
-        result = await get_gemini_pipeline().analyze(
-            request=req, filename=filename, content=content
-        )
-        return result.model_dump()
-
-    ocr, images = await get_ocr_service().extract(
-        filename=filename,
-        content=content,
-        content_type=None,
-        document_type_hint=None,
-        extract_fields=True,
-    )
-    recommendation, raw_answers, skill_meta, normalized = await get_recommend_service().recommend(
-        request=req,
-        ocr_text=ocr.full_text,
-        fields=ocr.fields,
-        images=images,
-        document_type_hint=ocr.document_type.value if ocr.document_type else None,
-    )
-    pages = [(p.page, p.markdown) for p in ocr.pages]
-    explanation = await get_explain_service().explain(
-        recommendation=recommendation,
-        answers=normalized,
-        skill_meta=skill_meta,
-        ocr_text=ocr.full_text,
-        pages=pages,
-        lang=req.lang,
-        use_llm=req.explain,
-        context=req.context,
-    )
-    return {
-        "ocr": ocr.model_dump(),
-        "recommendation": recommendation.model_dump(),
-        "explanation": explanation.model_dump() if explanation else None,
-        "raw_answers": raw_answers,
-    }
+    result = await get_pipeline(provider).analyze(request=req, filename=filename, content=content)
+    return result.model_dump()
 
 
 @mcp.tool()
@@ -129,7 +89,7 @@ async def general_suggest(
     options: list[str] | None = None,
     checklist: list[str] | None = None,
     output_style: str = "suggestion",
-    provider: str = "cloudflare",
+    provider: str = "gemini",
     lang: str = "id",
     instruction: str = "",
 ) -> dict[str, Any]:
@@ -147,60 +107,11 @@ async def general_suggest(
         lang=lang,
         provider=resolve_provider(provider),
     )
-    prov = resolve_provider(provider)
     filename = None
     content = None
     if path:
         filename, content = _read_file(path)
-
-    if prov == Provider.gemini:
-        result = await get_gemini_pipeline().general(
-            request=body, filename=filename, content=content
-        )
-        return result.model_dump()
-
-    ocr_result: OcrResult | None = None
-    images: list[tuple[bytes, str]] = []
-    source_text = body.text or ""
-    if content is not None and filename:
-        ocr_result, images = await get_ocr_service().extract(
-            filename=filename,
-            content=content,
-            content_type=None,
-            document_type_hint=body.document_type_hint,
-            extract_fields=body.extract_fields,
-        )
-        source_text = ocr_result.full_text or source_text
-    elif body.extract_fields and source_text.strip():
-        from app.api.deps import get_field_service
-
-        extracted = await get_field_service().extract(
-            source_text,
-            document_type=body.document_type_hint or "auto",
-        )
-        readable = extracted.get("_readable_text")
-        if isinstance(readable, str) and readable.strip():
-            source_text = readable
-        ocr_result = OcrResult(
-            method="clairic",
-            pages=[],
-            full_text=source_text,
-            fields=extracted,
-            document_type=DocumentTypeResult(
-                value=str(
-                    extracted.get("document_type")
-                    or body.document_type_hint
-                    or "other"
-                )
-            ),
-        )
-
-    result = await get_general_service().run(
-        request=body,
-        source_text=source_text,
-        ocr_result=ocr_result,
-        images=images,
-    )
+    result = await get_pipeline(provider).general(request=body, filename=filename, content=content)
     return result.model_dump()
 
 
