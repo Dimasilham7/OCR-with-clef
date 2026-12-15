@@ -81,8 +81,9 @@ class AntigravityCliClient:
         files: list[tuple[str, bytes]] | None = None,
         model: str | None = None,
         timeout: float | None = None,
+        stage: str | None = None,
     ) -> str:
-        model = (model or self.settings.gemini_model or "").strip() or None
+        model = (model or self.settings.gemini_model_for(stage) or "").strip() or None
         timeout = float(timeout if timeout is not None else self.settings.gemini_timeout)
 
         with tempfile.TemporaryDirectory(prefix="agy_cli_") as tmp:
@@ -147,8 +148,9 @@ class AntigravityCliClient:
         files: list[tuple[str, bytes]] | None = None,
         model: str | None = None,
         timeout: float | None = None,
+        stage: str | None = None,
     ) -> dict[str, Any]:
-        text = await self.run(prompt, files=files, model=model, timeout=timeout)
+        text = await self.run(prompt, files=files, model=model, timeout=timeout, stage=stage)
         data = extract_json_object(text)
         if data is None:
             raise GeminiError(

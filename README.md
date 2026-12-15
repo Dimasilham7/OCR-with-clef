@@ -1,19 +1,50 @@
 # OCR + HR Recommendation API
 
-FastAPI service with **two providers**:
+FastAPI service with **two providers** (tanpa API key — pakai login CLI):
 
-### Cloudflare (default)
-1. **Clairic** — READ / extract typed values from documents
-2. **Clef** — DECIDE with calibrated probabilities
-3. Optional text LLM — short/long narrative
+- **Gemini** via **Antigravity CLI** (`agy`, Login with Google). Decide pakai **self-consistency** (`GEMINI_SAMPLES=5`).
+- **Claude** via **Claude Code CLI** (`claude -p`, login user OS yang menjalankan API). Model di-*route* per tahap (lihat di bawah).
 
-### Gemini (OAuth — **Antigravity CLI**, tanpa API key)
-Google memutus OAuth personal di **Gemini CLI** (Juni 2026, error *UNSUPPORTED_CLIENT*).  
-Pengganti resmi: **Antigravity CLI** (`agy`) — Login with Google sekali, token di Windows Credential Manager / `~/.gemini/antigravity-cli/`.
+Pilih per request dengan `"provider": "gemini" | "claude"` (default: `DEFAULT_PROVIDER`).
 
-Decide tetap pakai **self-consistency** (`GEMINI_SAMPLES=5`).
+> Provider Cloudflare (Clairic/Clef) sudah dihapus. Nama "Clairic"/"Clef" di kode hanya sisa format jawaban; bagian kapasitas Cloudflare di bawah adalah arsip.
 
-Pilih per request dengan `"provider": "cloudflare" | "gemini"`.
+## Kuota CV harian (default 40 CV / hari)
+
+`/api/v1/analyze`, `/api/v1/recommend` dan tool MCP `analyze_cv` memakai **satu kuota bersama** per hari:
+
+| Setting | Default | Arti |
+|---|---|---|
+| `CV_DAILY_LIMIT` | `40` | maks CV per hari; `0` = tanpa batas |
+| `CV_QUOTA_UTC_OFFSET_HOURS` | `7` | hari berganti jam 00:00 WIB |
+| `CV_QUOTA_FILE` | `var/cv_quota.json` | file counter (dipakai bersama API + MCP, aman multi-worker) |
+
+- CV ke-41 dapat **HTTP 429** `{"detail": {"code": "cv_daily_limit", "used": 40, "limit": 40, "resets_at": ...}}` + header `Retry-After`.
+- Request yang **gagal** (error model, timeout) **tidak** memakan kuota — slot dikembalikan.
+- Cek sisa: `GET /api/v1/quota` (juga ada di `/health` → `cv_quota`, dan tool MCP `cv_quota`).
+- HCA bridge cek kuota sebelum claim job; kalau habis, job **tetap di `queue/`** (tidak ditandai gagal) dan diproses besok.
+- `/api/v1/ocr` dan `/api/v1/general` tidak dihitung (bukan alur screening CV).
+- Worker laptop lama (`hca_worker/worker.ps1`) memanggil `claude` langsung, **tidak** lewat API → tidak ikut kuota. Pakai bridge.
+
+## Routing model & efisiensi token
+
+| Tahap | Kerja | Claude (default) | Gemini |
+|---|---|---|---|
+| `extract` | baca / transkrip CV (scan) | `CLAUDE_MODEL_EXTRACT=haiku`, `CLAUDE_EFFORT_EXTRACT=low` | `GEMINI_MODEL_EXTRACT` (kosong = `GEMINI_MODEL`) |
+| `decide` | skor pertanyaan + (1 sampel) penjelasan | `CLAUDE_MODEL_DECIDE` (kosong = `CLAUDE_MODEL`=sonnet) | `GEMINI_MODEL_DECIDE` |
+| `suggest` | penjelasan / saran panjang | `CLAUDE_MODEL_SUGGEST` (kosong = `CLAUDE_MODEL`) | `GEMINI_MODEL_SUGGEST` |
+
+Yang membuat hemat token:
+
+1. **`claude -p` tanpa tool bawaan**: sebelumnya tiap panggilan membawa ~34.500 token definisi tool Claude Code sebelum CV dibaca. Sekarang `--tools ""` (≈1k token overhead), `--tools Read` hanya untuk scan (≈2k), dan `--strict-mcp-config`.
+2. **CV tidak diketik ulang oleh model**: teks PDF dibaca lokal (PyMuPDF). Model tidak lagi diminta mengeluarkan `body_text`/`header_text` (output token = paling mahal).
+3. **`extract_fields: false`** → kalau PDF punya text layer, **tidak ada panggilan LLM** untuk membaca CV sama sekali (dipakai HCA bridge & MCP `analyze_cv`). Scan tetap dibaca Haiku.
+4. **Konteks job dikirim sekali** di STATE, bukan diulang di tiap pertanyaan skill (dulu deskripsi job ±1.500 karakter terkirim ±14×). Field hasil ekstrak tidak dikirim lagi bila teks sudah ada.
+5. **Skor + penjelasan dalam satu panggilan Sonnet** saat sampel = 1 (`CLAUDE_SAMPLES=1`) dan model decide = suggest → CV dikirim sekali, bukan dua kali. Penjelasan sekarang terisi `strengths/gaps/risks/evidence/next_steps`.
+6. Pertanyaan evidence `ev_*` (3 per skill, tidak pernah dipakai) dimatikan; pertanyaan `document_type` dilewati bila tipe sudah diketahui.
+7. Hasil tool MCP ringkas secara default (tanpa teks CV & raw answers) karena masuk ke konteks Claude pemanggil; `verbose=true` untuk lengkap.
+
+Alur HCA bridge per CV PDF (Claude): **1 panggilan Sonnet** (sebelumnya 3 panggilan Sonnet, masing-masing +34k token overhead).
 
 ## Setup
 
@@ -26,18 +57,6 @@ source .venv/bin/activate
 
 pip install -r requirements.txt
 cp .env.example .env
-```
-
-### Cloudflare `.env`
-
-```env
-CLOUDFLARE_ACCOUNT_ID=...
-CLOUDFLARE_API_TOKEN=...
-CLAIRIC_MODEL=clairic
-CLEF_MODEL=clef
-TEXT_LLM_MODEL=@cf/zai-org/glm-4.7-flash
-MAX_PDF_PAGES=4
-DEFAULT_PROVIDER=cloudflare
 ```
 
 ### Gemini OAuth setup (Antigravity)
@@ -77,7 +96,7 @@ Docs: http://127.0.0.1:8000/docs
 
 ### Claude Code MCP
 
-Repo ini expose tools MCP (`ocr_document`, `analyze_cv`, `general_suggest`) di [`mcp_server/server.py`](mcp_server/server.py).
+Repo ini expose tools MCP (`ocr_document`, `analyze_cv`, `general_suggest`, `cv_quota`) di [`mcp_server/server.py`](mcp_server/server.py).
 
 ```bash
 npm install -g @anthropic-ai/claude-code
@@ -86,7 +105,8 @@ claude mcp add ocr-clef -- python -m mcp_server.server
 # atau copy .mcp.json ke config Claude Code
 ```
 
-Pastikan `PYTHONPATH` mengarah ke root repo (sudah di [`.mcp.json`](.mcp.json)).
+Pastikan `PYTHONPATH` mengarah ke root repo (sudah di [`.mcp.json`](.mcp.json)). Kalau Claude Code menjalankan `python` sistem yang tidak punya paket `mcp`, server otomatis menjalankan ulang dirinya dengan `.venv` repo. Paket `mcp` 1.x (`FastMCP`) dan 2.x (`MCPServer`) sama-sama didukung.
+
 ## Pipeline
 
 ```text
@@ -109,12 +129,13 @@ decision + probabilities + explanation
 
 | Method | Path | Description |
 |--------|------|-------------|
-| GET | `/health` | Health + Cloudflare / Gemini CLI flags |
+| GET | `/health` | Health + Gemini / Claude CLI flags + kuota CV |
+| GET | `/api/v1/quota` | Kuota CV hari ini (used / limit / remaining / resets_at) |
 | POST | `/api/v1/general` | **General-purpose**: any purpose + file/text → decision + **long-form suggestion** |
 | POST | `/api/v1/general/text` | Same as `/general`, JSON body only (no file) |
-| POST | `/api/v1/ocr` | Extract only (`provider` form: `cloudflare` \| `gemini`) |
-| POST | `/api/v1/recommend` | HR: decide from provided text |
-| POST | `/api/v1/analyze` | HR: extract + decide + explanation |
+| POST | `/api/v1/ocr` | Extract only (`provider` form: `gemini` \| `claude`) |
+| POST | `/api/v1/recommend` | HR: decide from provided text (**kuota CV**) |
+| POST | `/api/v1/analyze` | HR: extract + decide + explanation (**kuota CV**) |
 
 Semua endpoint analisis menerima `"provider": "gemini"` di JSON request (atau form `provider` untuk `/ocr`).
 

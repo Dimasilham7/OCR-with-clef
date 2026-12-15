@@ -86,10 +86,15 @@ class QuestionBuilder:
         target_roles: list[str] | None = None,
         custom_questions: dict[str, Any] | None = None,
         document_type_hint: str | None = None,
-        include_evidence: bool = True,
+        include_evidence: bool = False,
     ) -> tuple[dict[str, Any], dict[str, str]]:
         """
         Returns (questions, meta) where meta maps skill question ids to skill names, etc.
+
+        Token budget: the job context / requirements are sent ONCE in the state
+        (see build_state), so questions only refer to "the JOB CONTEXT" instead of
+        repeating it. Evidence questions (ev_*) are off by default: nothing aggregates
+        them, and the explanation already returns evidence quotes.
         """
         task_value = task.value if isinstance(task, TaskType) else str(task)
         requirements = requirements or []
@@ -131,7 +136,7 @@ class QuestionBuilder:
         fields: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         state: dict[str, Any] = {
-            "document_text": (ocr_text or "")[:20000],
+            "document_text": (ocr_text or "")[:15000],
         }
         if context:
             state["context"] = context
@@ -139,8 +144,9 @@ class QuestionBuilder:
             state["requirements"] = requirements
         if target_roles:
             state["target_roles"] = target_roles
-        if fields:
-            # Drop internal keys
+        if fields and not (ocr_text or "").strip():
+            # Only when there is no text: fields are a subset of the text, sending
+            # both doubles the input tokens for no new information.
             state["extracted_fields"] = {
                 k: v for k, v in fields.items() if not str(k).startswith("_")
             }
@@ -153,17 +159,15 @@ class QuestionBuilder:
         document_type_hint: str | None,
         target_roles: list[str] | None = None,
     ) -> tuple[dict[str, Any], dict[str, Any], dict[str, str]]:
-        core: dict[str, Any] = {
-            "document_type": {
+        hint = (document_type_hint or "").strip().lower()
+        core: dict[str, Any] = {}
+        if hint not in DOC_TYPE_CRITERIA:
+            # Type unknown (no extraction ran) — ask. Otherwise the extractor already said.
+            core["document_type"] = {
                 "type": "choice",
-                "instructions": (
-                    "What type of HR document is this? "
-                    + (f"Hint from caller: {document_type_hint}." if document_type_hint else "")
-                ),
+                "instructions": "What type of HR document is this?",
                 "criteria": DOC_TYPE_CRITERIA,
             }
-        }
-        hint = (document_type_hint or "").strip().lower()
         if target_roles:
             role_core, role_evidence, meta = self._position_recommend(
                 context, target_roles, requirements
@@ -204,8 +208,6 @@ class QuestionBuilder:
         evidence: dict[str, Any] = {}
         meta: dict[str, str] = {}
 
-        ctx = context or "Evaluate candidate fit for the target job (any job family) against the listed requirements."
-
         for req in requirements:
             sid = slugify(req, fallback="skill")
             # Avoid collisions
@@ -218,14 +220,7 @@ class QuestionBuilder:
             meta[qid] = req
             core[qid] = {
                 "type": "noul",
-                "instructions": (
-                    f"Based on the document and context ({ctx}), "
-                    f"does the candidate demonstrate skill/requirement: '{req}'?"
-                ),
-                "criteria": {
-                    "true": f"Clear evidence of {req}",
-                    "false": f"No credible evidence of {req}",
-                },
+                "instructions": f"Does the CV show clear evidence of: {req}?",
             }
             evidence[f"ev_{sid}_experience"] = {
                 "type": "noul",
@@ -242,15 +237,12 @@ class QuestionBuilder:
 
         core["overall_fit"] = {
             "type": "score",
-            "instructions": f"Overall fit for the role given context: {ctx}",
+            "instructions": "Overall fit for the target job (see JOB CONTEXT)",
             "criteria": ["Poor fit", "Weak fit", "Moderate fit", "Strong fit", "Excellent fit"],
         }
         core["experience_level"] = {
             "type": "score",
-            "instructions": (
-                f"Does the candidate meet the experience expectations in: {ctx}? "
-                "Rate experience adequacy."
-            ),
+            "instructions": "Experience adequacy versus the JOB CONTEXT",
             "criteria": [
                 "Far below",
                 "Below",
@@ -261,9 +253,7 @@ class QuestionBuilder:
         }
         core["meets_min_experience"] = {
             "type": "noul",
-            "instructions": (
-                f"Does the candidate meet the minimum years of experience implied by: {ctx}?"
-            ),
+            "instructions": "Does the candidate meet the minimum years of experience in the JOB CONTEXT?",
         }
         core["relevant_education"] = {
             "type": "noul",
@@ -271,9 +261,7 @@ class QuestionBuilder:
         }
         core["decision"] = {
             "type": "choice",
-            "instructions": (
-                f"Hiring recommendation for this candidate given context: {ctx}"
-            ),
+            "instructions": "Hiring recommendation for the target job",
             "criteria": {
                 "strongly_recommend": "Strong match; proceed / shortlist",
                 "consider": "Partial match; worth interviewing or reviewing further",
@@ -299,8 +287,6 @@ class QuestionBuilder:
                 roles.append(r)
         roles = roles[:MAX_ROLES_FOR_RECOMMEND]
 
-        ctx = context or "General job-fit assessment across positions."
-        req_txt = f" Key requirements: {', '.join(requirements)}." if requirements else ""
 
         core: dict[str, Any] = {}
         meta: dict[str, str] = {}
@@ -317,34 +303,26 @@ class QuestionBuilder:
             best_criteria[sid] = role
             core[qid] = {
                 "type": "noul",
-                "instructions": (
-                    f"Based on the CV and context ({ctx}),{req_txt} is this candidate "
-                    f"a good fit for the position '{role}'?"
-                ),
-                "criteria": {
-                    "true": f"Skills and experience fit {role}",
-                    "false": f"Weak fit for {role}",
-                },
+                "instructions": f"Is the candidate a good fit for the position: {role}?",
             }
         core["best_role"] = {
             "type": "choice",
-            "instructions": f"Which single position is the best fit for this candidate? Context: {ctx}",
+            "instructions": "Which single position is the best fit for this candidate?",
             "criteria": best_criteria,
         }
         core["overall_fit"] = {
             "type": "score",
-            "instructions": f"Overall employability for the best-fitting position. Context: {ctx}",
+            "instructions": "Overall employability for the best-fitting position",
             "criteria": ["Poor fit", "Weak fit", "Moderate fit", "Strong fit", "Excellent fit"],
         }
         return core, {}, meta
 
     def _memo_triage(        self, context: str
     ) -> tuple[dict[str, Any], dict[str, Any]]:
-        ctx = context or "Triage this internal memo for HR/operations."
         core: dict[str, Any] = {
             "urgent": {
                 "type": "noul",
-                "instructions": f"Is this memo urgent? Context: {ctx}",
+                "instructions": "Is this memo urgent?",
             },
             "action_required": {
                 "type": "noul",

@@ -28,19 +28,13 @@ def build_general_clef_questions(request: GeneralRequest) -> dict[str, Any]:
         # Keep stable mapping: criteria keys -> labels
         questions["best_option"] = {
             "type": "choice",
-            "instructions": (
-                "Pick the single best option for the stated purpose, "
-                f"based only on the document/text. Purpose: {request.purpose}"
-            ),
+            "instructions": "Pick the single best option for the PURPOSE, based only on the document",
             "criteria": criteria,
         }
         for key, label in criteria.items():
             questions[f"score_{key}"] = {
                 "type": "score",
-                "instructions": (
-                    f"How well does option '{label}' fit the purpose "
-                    f"'{request.purpose}' given the content?"
-                ),
+                "instructions": f"How well does option '{label}' fit the PURPOSE?",
                 "criteria": [
                     "Poor fit",
                     "Weak fit",
@@ -54,9 +48,7 @@ def build_general_clef_questions(request: GeneralRequest) -> dict[str, Any]:
         qid = f"check_{slugify(item)}"
         questions[qid] = {
             "type": "noul",
-            "instructions": (
-                f"Is this item clearly supported / present / true in the content: {item}?"
-            ),
+            "instructions": f"Is this clearly supported / present in the content: {item}?",
         }
 
     for key, value in (request.custom_questions or {}).items():
@@ -67,16 +59,11 @@ def build_general_clef_questions(request: GeneralRequest) -> dict[str, Any]:
         # Lightweight quality signal even when no options/checklist
         questions["content_sufficient"] = {
             "type": "noul",
-            "instructions": (
-                "Is the provided content sufficient to make a useful recommendation "
-                f"for this purpose: {request.purpose}?"
-            ),
+            "instructions": "Is the content sufficient for a useful recommendation for the PURPOSE?",
         }
         questions["overall_fit"] = {
             "type": "score",
-            "instructions": (
-                f"Overall how actionable/useful is this content for: {request.purpose}"
-            ),
+            "instructions": "Overall how actionable/useful is this content for the PURPOSE?",
             "criteria": [
                 "Not useful",
                 "Slightly useful",

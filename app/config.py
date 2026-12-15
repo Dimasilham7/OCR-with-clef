@@ -1,7 +1,16 @@
 from functools import lru_cache
+from pathlib import Path
 
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+
+# Pipeline stages a model can be routed to:
+#   extract — read / transcribe the document (cheap model is enough)
+#   decide  — answer the scoring questions (and, for one-sample runs, write the explanation)
+#   suggest — long-form advice / explanation text
+STAGES = ("extract", "decide", "suggest")
 
 
 class Settings(BaseSettings):
@@ -23,6 +32,10 @@ class Settings(BaseSettings):
     antigravity_cli_path: str = Field(default="agy", alias="ANTIGRAVITY_CLI_PATH")
     gemini_cli_path: str = Field(default="gemini", alias="GEMINI_CLI_PATH")
     gemini_model: str = Field(default="", alias="GEMINI_MODEL")
+    # Per-stage Gemini models; empty = GEMINI_MODEL
+    gemini_model_extract: str = Field(default="", alias="GEMINI_MODEL_EXTRACT")
+    gemini_model_decide: str = Field(default="", alias="GEMINI_MODEL_DECIDE")
+    gemini_model_suggest: str = Field(default="", alias="GEMINI_MODEL_SUGGEST")
     gemini_samples: int = Field(default=5, alias="GEMINI_SAMPLES", ge=1, le=7)
     gemini_timeout: float = Field(default=180.0, alias="GEMINI_TIMEOUT")
     google_cloud_project: str = Field(default="", alias="GOOGLE_CLOUD_PROJECT")
@@ -30,13 +43,42 @@ class Settings(BaseSettings):
     # Claude Code CLI (`claude -p`) — login of the OS user that runs the API, no API key
     claude_cli_path: str = Field(default="claude", alias="CLAUDE_CLI_PATH")
     claude_model: str = Field(default="sonnet", alias="CLAUDE_MODEL")
+    # Per-stage routing: reading a CV is cheap work (Haiku); scoring + advice use CLAUDE_MODEL.
+    claude_model_extract: str = Field(default="haiku", alias="CLAUDE_MODEL_EXTRACT")
+    claude_model_decide: str = Field(default="", alias="CLAUDE_MODEL_DECIDE")
+    claude_model_suggest: str = Field(default="", alias="CLAUDE_MODEL_SUGGEST")
+    # Per-stage effort (low|medium|high|xhigh|max); empty = the CLI's default for the model
+    claude_effort_extract: str = Field(default="low", alias="CLAUDE_EFFORT_EXTRACT")
+    claude_effort_decide: str = Field(default="", alias="CLAUDE_EFFORT_DECIDE")
+    claude_effort_suggest: str = Field(default="", alias="CLAUDE_EFFORT_SUGGEST")
     claude_samples: int = Field(default=1, alias="CLAUDE_SAMPLES", ge=1, le=7)
     claude_timeout: float = Field(default=300.0, alias="CLAUDE_TIMEOUT")
+
+    # Daily CV quota (analyze / recommend / MCP analyze_cv). 0 or less = unlimited.
+    cv_daily_limit: int = Field(default=40, alias="CV_DAILY_LIMIT")
+    cv_quota_file: str = Field(default="", alias="CV_QUOTA_FILE")
+    # The quota day starts at 00:00 in this UTC offset (7 = WIB / Asia/Jakarta)
+    cv_quota_utc_offset_hours: float = Field(default=7.0, alias="CV_QUOTA_UTC_OFFSET_HOURS")
 
     def resolved_gemini_api_key(self) -> str:
         if not self.gemini_allow_api_key:
             return ""
         return (self.gemini_api_key or self.google_api_key or "").strip()
+
+    def gemini_model_for(self, stage: str | None) -> str:
+        staged = getattr(self, f"gemini_model_{stage}", "") if stage in STAGES else ""
+        return (staged or self.gemini_model or "").strip()
+
+    def claude_model_for(self, stage: str | None) -> str:
+        staged = getattr(self, f"claude_model_{stage}", "") if stage in STAGES else ""
+        return (staged or self.claude_model or "").strip()
+
+    def claude_effort_for(self, stage: str | None) -> str:
+        return (getattr(self, f"claude_effort_{stage}", "") if stage in STAGES else "").strip()
+
+    def resolved_cv_quota_file(self) -> Path:
+        raw = (self.cv_quota_file or "").strip()
+        return Path(raw) if raw else REPO_ROOT / "var" / "cv_quota.json"
 
 
 @lru_cache
