@@ -13,7 +13,7 @@ def test_slugify():
     assert slugify("???") == "item"
 
 
-def test_skill_match_includes_evidence_and_decision():
+def test_skill_match_includes_decision_and_optional_evidence():
     builder = QuestionBuilder()
     questions, meta = builder.build(
         task=TaskType.skill_match,
@@ -23,7 +23,11 @@ def test_skill_match_includes_evidence_and_decision():
     assert "skill_python" in questions
     assert "skill_docker" in questions
     assert questions["decision"]["type"] == "choice"
-    assert "ev_python_experience" in questions
+    assert not any(k.startswith("ev_") for k in questions)  # unused -> off by default
+    with_ev, _ = builder.build(
+        task=TaskType.skill_match, context="x", requirements=["Python"], include_evidence=True
+    )
+    assert "ev_python_experience" in with_ev
     assert meta["skill_python"] == "Python"
     assert len(questions) <= 64
 
@@ -84,7 +88,7 @@ def test_auto_target_roles_uses_position_recommend():
     questions, meta = QuestionBuilder().build(
         task=TaskType.auto, target_roles=["QA Engineer"], document_type_hint="cv"
     )
-    assert "document_type" in questions
+    assert "document_type" not in questions  # type already known from extraction
     assert meta == {"role_qa_engineer": "QA Engineer"}
 
 
@@ -106,3 +110,20 @@ def test_auto_bare_non_cv_is_generic_hr():
     assert "action_needed" in questions
     assert meta == {}
 
+
+
+def test_auto_unknown_type_asks_document_type():
+    questions, _ = QuestionBuilder().build(task=TaskType.auto, target_roles=["QA"], document_type_hint=None)
+    assert "document_type" in questions
+
+
+def test_job_context_sent_once_not_per_question():
+    ctx = "Backend Engineer at PT X. " + "Long job description. " * 60
+    builder = QuestionBuilder()
+    questions, _ = builder.build(
+        task=TaskType.skill_match, context=ctx, requirements=[f"Skill{i}" for i in range(10)]
+    )
+    assert not any("Long job description" in q["instructions"] for q in questions.values())
+    state = builder.build_state(ocr_text="cv text", context=ctx, fields={"name": "Budi"})
+    assert state["context"] == ctx
+    assert "extracted_fields" not in state  # text present -> fields would only duplicate it

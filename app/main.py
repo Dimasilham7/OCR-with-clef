@@ -48,6 +48,7 @@ async def root() -> dict[str, object]:
             "recommend_hr": "/api/v1/recommend",
             "general": "/api/v1/general",
             "general_text": "/api/v1/general/text",
+            "cv_quota": "/api/v1/quota",
         },
         "providers": ["gemini", "claude"],
     }

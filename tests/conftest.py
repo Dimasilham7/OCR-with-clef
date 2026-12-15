@@ -15,7 +15,12 @@ from app.main import app
 
 
 @pytest.fixture(autouse=True)
-def _env(monkeypatch: pytest.MonkeyPatch):
+def _env(monkeypatch: pytest.MonkeyPatch, tmp_path):
+    monkeypatch.setenv("CV_QUOTA_FILE", str(tmp_path / "cv_quota.json"))
+    monkeypatch.setenv("CV_DAILY_LIMIT", "40")
+    for var in ("CLAUDE_MODEL", "CLAUDE_MODEL_EXTRACT", "CLAUDE_MODEL_DECIDE", "CLAUDE_MODEL_SUGGEST",
+                "CLAUDE_SAMPLES", "CLAUDE_EFFORT_EXTRACT", "CLAUDE_EFFORT_DECIDE", "CLAUDE_EFFORT_SUGGEST"):
+        monkeypatch.delenv(var, raising=False)
     monkeypatch.setenv("DEFAULT_PROVIDER", "gemini")
     monkeypatch.setenv("GEMINI_SAMPLES", "2")
     monkeypatch.setenv("GEMINI_API_KEY", "")

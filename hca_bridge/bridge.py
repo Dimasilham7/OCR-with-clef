@@ -2,7 +2,9 @@
 
 Runs on the same server as Joget and the OCR app (cron, every minute, as a sudo-capable user):
   1. Requeue jobs stuck in processing/ for more than STUCK_MIN minutes.
-  2. Claim up to MAX_PER_RUN jobs: hca_ai/queue/<cid>.json -> processing/.
+  2. Ask the OCR app how many CVs are left today (GET /api/v1/quota, default 40/day) and
+     claim at most min(MAX_PER_RUN, remaining) jobs: hca_ai/queue/<cid>.json -> processing/.
+     When the daily quota is used up, jobs simply wait in queue/ until the next day.
   3. Send the CV file (or the CV text Joget extracted) plus the Job Requirement to the OCR app.
   4. Map the OCR app answer to the assessment format the Candidate Pipeline shows,
      compute the AI score with the Job Requirement weights, write hca_ai/results/<cid>.json.
@@ -134,6 +136,9 @@ def build_request(job: dict) -> tuple[dict, list[str], list[str]]:
         "requirements": must + nice,
         "threshold": 0.6,
         "explain": True,
+        # Screening needs the CV text, not a model rewrite of it: with a PDF text layer this
+        # skips the LLM read call entirely (scans are still read by the cheap extract model).
+        "extract_fields": False,
         "lang": CFG["HCA_LANG"],
         "provider": CFG["OCR_PROVIDER"],
     }
@@ -155,6 +160,17 @@ def multipart(fields: dict[str, str], file: tuple[str, bytes, str]) -> tuple[byt
     return bytes(out), f"multipart/form-data; boundary={boundary}"
 
 
+class OcrHttpError(RuntimeError):
+    def __init__(self, status: int, detail: str) -> None:
+        self.status = status
+        self.detail = detail
+        super().__init__(f"OCR app HTTP {status}: {detail}")
+
+    @property
+    def quota_exhausted(self) -> bool:
+        return self.status == 429 and "cv_daily_limit" in self.detail
+
+
 def http(path: str, body: bytes, ctype: str) -> dict:
     req = urllib.request.Request(CFG["OCR_API"].rstrip("/") + path, data=body, method="POST")
     req.add_header("Content-Type", ctype)
@@ -163,7 +179,24 @@ def http(path: str, body: bytes, ctype: str) -> dict:
             return json.loads(resp.read().decode("utf-8"))
     except urllib.error.HTTPError as exc:
         detail = exc.read().decode("utf-8", errors="replace")[:600]
-        raise RuntimeError(f"OCR app HTTP {exc.code}: {detail}") from None
+        raise OcrHttpError(exc.code, detail) from None
+
+
+def quota_remaining() -> int | None:
+    """CVs the OCR app still accepts today; None = unlimited or unknown (the app enforces it)."""
+    try:
+        with urllib.request.urlopen(CFG["OCR_API"].rstrip("/") + "/api/v1/quota", timeout=10) as r:
+            rem = json.loads(r.read().decode("utf-8")).get("remaining")
+    except Exception:  # noqa: BLE001
+        return None
+    return int(rem) if isinstance(rem, (int, float)) else None
+
+
+def log_quota_full_once() -> None:
+    marker = LOG_DIR / f"quota_full_{datetime.now():%Y%m%d}"
+    if not marker.exists():
+        marker.touch()
+        log("daily CV quota reached; queued jobs wait for tomorrow")
 
 
 def call_ocr_app(job: dict, cid: str, req: dict) -> dict:
@@ -248,6 +281,7 @@ def map_result(resp: dict, must: list[str], nice: list[str], job: dict) -> tuple
         "Education": f"Relevant education p={_fmt(edu)} (minimum {job.get('job_requirement', {}).get('min_edu') or '-'})",
     }
     criteria = [{"group": g, "score": scores[g], "reason": reasons[g]} for g in GROUPS if scores[g] is not None]
+    expl = resp.get("explanation") or {}
 
     weights = {str(k).lower(): float(v) for k, v in ((job.get("standard") or {}).get("weights") or {}).items()}
     total = wsum = 0.0
@@ -258,7 +292,6 @@ def map_result(resp: dict, must: list[str], nice: list[str], job: dict) -> tuple
             wsum += w
     ai_score = int(round(total / wsum)) if wsum else pct([c["score"] / 100 for c in criteria])
 
-    expl = resp.get("explanation") or {}
     summary = (expl.get("summary") or "").strip()
     calib = details.get("calibration") or {}
     agreement = calib.get("agreement")
@@ -270,13 +303,13 @@ def map_result(resp: dict, must: list[str], nice: list[str], job: dict) -> tuple
         "recommendation": decision if decision in ("strongly_recommend", "consider", "not_recommended") else "consider",
         "matched_requirements": matched,
         "missing_requirements": missing,
-        # OCR app "strengths" are the explanation's action items, so keep them as next steps
-        "strengths": [f"Terbukti: {m}" for m in matched][:8],
-        "next_steps": list(expl.get("strengths") or [])[:6],
-        "gaps": [f"Tidak ada bukti: {m}" for m in missing][:8],
+        "strengths": list(expl.get("strengths") or [])[:8] or [f"Terbukti: {m}" for m in matched][:8],
+        "next_steps": list(expl.get("next_steps") or [])[:6],
+        "gaps": list(expl.get("gaps") or [])[:8] or [f"Tidak ada bukti: {m}" for m in missing][:8],
         "risks": list(expl.get("risks") or [])[:6],
         "summary": summary[:1500],
-        "evidence": [{"quote": e.get("quote", ""), "criterion": ""} for e in (expl.get("evidence") or []) if isinstance(e, dict)][:6],
+        "evidence": [{"quote": e.get("quote", ""), "criterion": e.get("criterion") or ""}
+                     for e in (expl.get("evidence") or []) if isinstance(e, dict)][:6],
         "confidence": confidence,
         "source": "ocr_app",
         "ocr_method": (resp.get("ocr") or {}).get("method"),
@@ -297,7 +330,8 @@ def _fmt(v) -> str:
 
 
 # ---------- main ----------
-def process(name: str) -> None:
+def process(name: str) -> bool:
+    """Handle one claimed job. Returns False when the run should stop (daily quota used up)."""
     cid = name[:-5]
     started = time.time()
     try:
@@ -324,17 +358,29 @@ def process(name: str) -> None:
         write_json(f"{Q}/results/{cid}.json", result)
         sudo(["rm", "-f", f"{Q}/processing/{name}"])
         log(f"job {cid} done: score={score} rec={assessment['recommendation']} in {result['duration_s']}s")
+    except OcrHttpError as exc:
+        if exc.quota_exhausted:
+            # Not a failure: put it back, it is scored once the quota resets.
+            sudo(["mv", f"{Q}/processing/{name}", f"{Q}/queue/{name}"], check=False)
+            log_quota_full_once()
+            return False
+        _fail(cid, name, exc)
     except Exception as exc:  # noqa: BLE001
-        msg = str(exc)[:800]
-        log(f"job {cid} FAILED: {msg}")
-        try:
-            write_json(f"{Q}/results/{cid}.json", {
-                "candidate_id": cid, "status": "failed",
-                "scored_at": f"{datetime.now():%Y-%m-%d %H:%M}", "error": msg,
-            })
-            sudo(["mv", f"{Q}/processing/{name}", f"{Q}/failed/{name}"], check=False)
-        except Exception as exc2:  # noqa: BLE001
-            log(f"  could not report failure: {exc2}")
+        _fail(cid, name, exc)
+    return True
+
+
+def _fail(cid: str, name: str, exc: Exception) -> None:
+    msg = str(exc)[:800]
+    log(f"job {cid} FAILED: {msg}")
+    try:
+        write_json(f"{Q}/results/{cid}.json", {
+            "candidate_id": cid, "status": "failed",
+            "scored_at": f"{datetime.now():%Y-%m-%d %H:%M}", "error": msg,
+        })
+        sudo(["mv", f"{Q}/processing/{name}", f"{Q}/failed/{name}"], check=False)
+    except Exception as exc2:  # noqa: BLE001
+        log(f"  could not report failure: {exc2}")
 
 
 def check() -> None:
@@ -360,6 +406,11 @@ def main() -> None:
     else:
         # Windows: exclusive create of a sentinel lock file (best-effort)
         win_lock = LOG_DIR / "bridge.lock.win"
+        try:  # a crashed run leaves the sentinel behind: treat it as stale after STUCK_MIN
+            if time.time() - win_lock.stat().st_mtime > 60 * float(CFG["STUCK_MIN"]):
+                win_lock.unlink()
+        except OSError:
+            pass
         try:
             fd = os.open(str(win_lock), os.O_CREAT | os.O_EXCL | os.O_WRONLY)
             os.write(fd, str(os.getpid()).encode())
@@ -369,9 +420,17 @@ def main() -> None:
     try:
         sudo(["find", f"{Q}/processing", "-name", "*.json", "-mmin", f"+{CFG['STUCK_MIN']}",
               "-exec", "mv", "-t", f"{Q}/queue", "{}", "+"], check=False)
-        for name in list_queue(int(CFG["MAX_PER_RUN"])):
-            if SAFE.match(name) and claim(name):
-                process(name)
+        budget = int(CFG["MAX_PER_RUN"])
+        remaining = quota_remaining()
+        if remaining is not None:
+            budget = min(budget, remaining)
+        if budget <= 0:
+            if list_queue(1):
+                log_quota_full_once()
+            return
+        for name in list_queue(budget):
+            if SAFE.match(name) and claim(name) and not process(name):
+                break
     finally:
         if fcntl is None:
             try:

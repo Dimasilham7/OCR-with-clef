@@ -37,7 +37,13 @@ class AnalyzeRequest(BaseModel):
     threshold: float = Field(default=0.6, ge=0.0, le=1.0)
     explain: bool = True
     lang: str = "id"
-    extract_fields: bool = True
+    extract_fields: bool = Field(
+        default=True,
+        description=(
+            "Ask the model for structured fields (name, skills, ...). False skips the LLM read "
+            "entirely when the file has a text layer — cheapest for screening."
+        ),
+    )
     provider: Provider | None = Field(
         default=None,
         description="gemini (Antigravity CLI) or claude (Claude Code CLI). Default from DEFAULT_PROVIDER.",
@@ -98,6 +104,7 @@ class RecommendationResult(BaseModel):
 class EvidenceQuote(BaseModel):
     quote: str
     page: int | None = None
+    criterion: str | None = None
 
 
 class ExplanationResult(BaseModel):
@@ -106,6 +113,7 @@ class ExplanationResult(BaseModel):
     gaps: list[str] = Field(default_factory=list)
     risks: list[str] = Field(default_factory=list)
     evidence: list[EvidenceQuote] = Field(default_factory=list)
+    next_steps: list[str] = Field(default_factory=list)
 
 
 class AnalyzeResponse(BaseModel):
@@ -121,6 +129,7 @@ class HealthResponse(BaseModel):
     gemini_cli_available: bool = False
     claude_cli_available: bool = False
     default_provider: str = "gemini"
+    cv_quota: dict[str, Any] | None = None
 
 
 class GeneralRequest(BaseModel):

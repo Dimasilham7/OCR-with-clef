@@ -9,6 +9,7 @@ from app.clients.gemini import GeminiClient
 from app.clients.gemini_cli import GeminiCliClient
 from app.config import get_settings
 from app.schemas import Provider
+from app.services.cv_quota import CvQuota
 from app.services.gemini_pipeline import GeminiPipeline
 
 
@@ -45,6 +46,17 @@ def get_claude_client() -> ClaudeCliClient:
     return ClaudeCliClient(get_settings())
 
 
+@lru_cache
+def get_cv_quota() -> CvQuota:
+    """Daily CV quota shared by the API and the MCP server (CV_DAILY_LIMIT, default 40)."""
+    settings = get_settings()
+    return CvQuota(
+        settings.resolved_cv_quota_file(),
+        settings.cv_daily_limit,
+        settings.cv_quota_utc_offset_hours,
+    )
+
+
 def get_pipeline(provider: Provider | str | None = None) -> GeminiPipeline:
     """Pipeline for the requested provider (default from DEFAULT_PROVIDER)."""
     resolved = resolve_provider(provider)
@@ -73,4 +85,5 @@ def reset_singletons() -> None:
     """Test helper to clear cached client/settings."""
     get_gemini_client.cache_clear()
     get_claude_client.cache_clear()
+    get_cv_quota.cache_clear()
     get_settings.cache_clear()

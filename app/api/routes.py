@@ -5,20 +5,24 @@ import json
 from fastapi import APIRouter, File, Form, HTTPException, UploadFile
 
 from app import __version__
-from app.api.deps import get_claude_client, get_gemini_client, get_pipeline, resolve_provider
+from app.api.deps import (
+    get_claude_client,
+    get_cv_quota,
+    get_gemini_client,
+    get_pipeline,
+    resolve_provider,
+)
 from app.clients.gemini_cli import GeminiCliError
 from app.config import get_settings
 from app.schemas import (
     AnalyzeRequest,
     AnalyzeResponse,
-    ExplanationResult,
     GeneralRequest,
     GeneralResponse,
     HealthResponse,
     RecommendRequest,
 )
-from app.services.questions import QuestionBuilder
-from app.services.recommend import RecommendationService, normalize_answers
+from app.services.cv_quota import CvQuotaExceeded
 
 router = APIRouter()
 
@@ -32,6 +36,21 @@ async def health() -> HealthResponse:
         gemini_cli_available=get_gemini_client().available(),
         claude_cli_available=get_claude_client().available(),
         default_provider=(settings.default_provider or "gemini").strip().lower(),
+        cv_quota=get_cv_quota().status(),
+    )
+
+
+@router.get("/api/v1/quota")
+async def cv_quota_status() -> dict:
+    """Today's CV quota: used / limit / remaining / resets_at."""
+    return get_cv_quota().status()
+
+
+def _quota_http_error(exc: CvQuotaExceeded) -> HTTPException:
+    return HTTPException(
+        status_code=429,
+        detail=exc.detail(),
+        headers={"Retry-After": str(exc.status["retry_after_s"])},
     )
 
 
@@ -60,64 +79,19 @@ async def ocr_only(
 
 @router.post("/api/v1/recommend", response_model=AnalyzeResponse)
 async def recommend_only(body: RecommendRequest) -> AnalyzeResponse:
+    """CV given as text. Counts toward the daily CV quota."""
     try:
         resolve_provider(body.provider)
         pipeline = get_pipeline(body.provider)
-        ocr = await pipeline.extract(
-            filename="text.txt",
-            text=body.text,
-            document_type_hint=body.document_type_hint or "auto",
-        )
-        builder = QuestionBuilder()
-        questions, meta = builder.build(
-            task=body.task,
-            context=body.context,
-            requirements=body.requirements,
-            target_roles=body.target_roles,
-            custom_questions=body.custom_questions,
-            document_type_hint=body.document_type_hint
-            or (ocr.document_type.value if ocr.document_type else None),
-            include_evidence=True,
-        )
-        state = builder.build_state(
-            ocr_text=ocr.full_text,
-            context=body.context,
-            requirements=body.requirements,
-            target_roles=body.target_roles,
-            fields=ocr.fields,
-        )
-        raw_answers, calibration = await pipeline.decide(questions=questions, state=state)
-        recommendation = RecommendationService().aggregate(
-            request=body,
-            answers=normalize_answers(raw_answers),
-            skill_meta=meta,
-        )
-        recommendation.details = {
-            **(recommendation.details or {}),
-            "calibration": calibration,
-            "provider": pipeline.provider_name,
-        }
-        explanation = None
-        if body.explain:
-            sug = await pipeline.suggest_long(
-                purpose=body.context or f"HR task {body.task.value}",
-                instruction="Explain the recommendation.",
-                text=ocr.full_text,
-                output_style="analysis",
-                lang=body.lang,
-                decision=recommendation.model_dump(),
-                raw_answers=raw_answers,
+        with get_cv_quota().slot():
+            return await pipeline.analyze(
+                request=body,
+                filename="text.txt",
+                text=body.text,
+                document_type_hint=body.document_type_hint or "auto",
             )
-            explanation = ExplanationResult(
-                summary=((sug.summary or sug.title or "") + "\n\n" + (sug.long_text or ""))[:3000],
-                strengths=sug.action_items[:5],
-            )
-        return AnalyzeResponse(
-            ocr=ocr,
-            recommendation=recommendation,
-            explanation=explanation,
-            raw_answers={**raw_answers, "_calibration": calibration},
-        )
+    except CvQuotaExceeded as exc:
+        raise _quota_http_error(exc) from exc
     except GeminiCliError as exc:
         raise _gemini_http_error(exc) from exc
     except ValueError as exc:
@@ -139,11 +113,15 @@ async def analyze(
         raise HTTPException(status_code=400, detail="Empty file upload")
     try:
         resolve_provider(analyze_req.provider)
-        return await get_pipeline(analyze_req.provider).analyze(
-            request=analyze_req,
-            filename=file.filename or "upload.bin",
-            content=content,
-        )
+        pipeline = get_pipeline(analyze_req.provider)
+        with get_cv_quota().slot():
+            return await pipeline.analyze(
+                request=analyze_req,
+                filename=file.filename or "upload.bin",
+                content=content,
+            )
+    except CvQuotaExceeded as exc:
+        raise _quota_http_error(exc) from exc
     except GeminiCliError as exc:
         raise _gemini_http_error(exc) from exc
     except ValueError as exc:
