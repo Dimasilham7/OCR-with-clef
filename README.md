@@ -85,7 +85,7 @@ Env var di proses API (`ANTHROPIC_DEFAULT_SONNET_MODEL=<opus>`, `CLAUDE_CODE_EFF
 
 ### 3. Gemini: penyebab "xhigh" setelah `git pull`
 
-`.env` lama berisi `GEMINI_MODEL=gemini-4-hydrogen-xhigh`, `DEFAULT_PROVIDER=gemini`, dan tool MCP dulu default ke `provider="gemini"`. `.env` tidak ikut `git pull`, jadi semua tahap tetap XHigh. Sekarang default per tahap (low untuk baca, medium untuk skor/saran) **menang atas** `GEMINI_MODEL`, `--effort` selalu dikirim ke `agy`, dan tool MCP mengikuti `DEFAULT_PROVIDER`. Ini diuji dengan unit test (urutan argumen `agy`). Panggilan `agy` live belum dijalankan dalam tes ini.
+`.env` lama berisi `GEMINI_MODEL=gemini-4-hydrogen-xhigh`, `DEFAULT_PROVIDER=gemini`, dan tool MCP dulu default ke `provider="gemini"`. `.env` tidak ikut `git pull`, jadi semua tahap tetap XHigh. Sekarang default per tahap (low untuk baca, medium untuk skor/saran) **menang atas** `GEMINI_MODEL`, `--effort` selalu dikirim ke `agy`, dan tool MCP mengikuti `DEFAULT_PROVIDER`. Diuji dengan unit test (argumen `agy`) dan satu panggilan live: `agy --model gemini-4-hydrogen-low --effort low` → `status: SUCCESS` dalam 3 dtk. Output JSON `agy` tidak menyebut model yang menjawab, jadi model aktualnya tidak bisa dicek seperti di Claude. Catatan token: satu panggilan `agy` membawa ~9.700 input token overhead (prompt agent bawaan), walau promptnya hanya satu kalimat.
 
 ### 4. HCA bridge end-to-end
 
