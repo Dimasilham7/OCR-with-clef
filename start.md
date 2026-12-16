@@ -86,7 +86,7 @@ DEFAULT_PROVIDER=gemini
 ANTIGRAVITY_CLI_PATH=agy
 GEMINI_ALLOW_API_KEY=false
 GEMINI_MODEL=gemini-4-hydrogen-xhigh
-GEMINI_SAMPLES=5
+GEMINI_SAMPLES=3
 # CLOUDFLARE_* boleh dikosongkan / diabaikan
 ```
 
@@ -145,7 +145,7 @@ uvicorn app.main:app --host 0.0.0.0 --port 8000
    ANTIGRAVITY_CLI_PATH=agy
    GEMINI_ALLOW_API_KEY=false
    GEMINI_MODEL=gemini-4-hydrogen-xhigh
-   GEMINI_SAMPLES=5
+   GEMINI_SAMPLES=3
    ```
 5. Jalankan API (bagian [Install & jalankan](#install--jalankan-api) di bawah).
 6. Di request, set `"provider": "gemini"` — atau biarkan default `gemini`.

@@ -2,7 +2,7 @@
 
 FastAPI service with **two providers** (tanpa API key — pakai login CLI):
 
-- **Gemini** via **Antigravity CLI** (`agy`, Login with Google). Decide pakai **self-consistency** (`GEMINI_SAMPLES=5`).
+- **Gemini** via **Antigravity CLI** (`agy`, Login with Google). Decide pakai **self-consistency** (`GEMINI_SAMPLES=3`).
 - **Claude** via **Claude Code CLI** (`claude -p`, login user OS yang menjalankan API). Model di-*route* per tahap (lihat di bawah).
 
 Pilih per request dengan `"provider": "gemini" | "claude"` (default: `DEFAULT_PROVIDER`).
@@ -139,7 +139,7 @@ agy -p "Reply with the single word OK"
 ```env
 DEFAULT_PROVIDER=gemini
 ANTIGRAVITY_CLI_PATH=agy
-GEMINI_SAMPLES=5
+GEMINI_SAMPLES=3
 GEMINI_ALLOW_API_KEY=false
 ```
 
@@ -507,13 +507,14 @@ Output default: `results/cv_clairic_clef_results.xlsx`
 
 ## Gemini capacity (self-consistency)
 
-Per `/analyze` dengan `provider=gemini` dan `GEMINI_SAMPLES=5`:
+Per `/analyze` dengan `provider=gemini` dan `GEMINI_SAMPLES=3` (default, sebelumnya 5):
 
-- 1× extract + **5× decide** + 1× suggestion ≈ **7 `agy` calls / PDF**
+- **3× decide** + 1× penjelasan = **4 `agy` calls / PDF** (+1× extract kalau `extract_fields=true` atau CV hasil scan). Dengan 5 sampel: 6–7 calls.
+- Setiap panggilan `agy` membawa ~9.700 input token overhead, jadi 3 sampel menghemat ~19.000 token per CV dibanding 5.
 - Kuota mengikuti akun Google yang login di Antigravity (lihat limit di dashboard akun)
 - Auth: **OAuth `agy`** (bukan API key, bukan `gemini.google.com` scraping)
 
-Probabilitas decide = frekuensi vote antar 5 sampel (`raw_answers._calibration`).
+Probabilitas decide = frekuensi vote antar 3 sampel (kelipatan 1/3) (`raw_answers._calibration`).
 
 ## Daily capacity (Neurons) — berapa PDF/hari? (Cloudflare)
 

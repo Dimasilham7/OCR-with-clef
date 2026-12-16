@@ -40,7 +40,7 @@ class Settings(BaseSettings):
     gemini_effort_extract: str = Field(default="low", alias="GEMINI_EFFORT_EXTRACT")
     gemini_effort_decide: str = Field(default="medium", alias="GEMINI_EFFORT_DECIDE")
     gemini_effort_suggest: str = Field(default="medium", alias="GEMINI_EFFORT_SUGGEST")
-    gemini_samples: int = Field(default=5, alias="GEMINI_SAMPLES", ge=1, le=7)
+    gemini_samples: int = Field(default=3, alias="GEMINI_SAMPLES", ge=1, le=7)
     gemini_timeout: float = Field(default=180.0, alias="GEMINI_TIMEOUT")
     google_cloud_project: str = Field(default="", alias="GOOGLE_CLOUD_PROJECT")
 

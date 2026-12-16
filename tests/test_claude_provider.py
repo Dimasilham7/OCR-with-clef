@@ -216,3 +216,10 @@ def test_actual_model_is_reported_and_mismatch_flagged(client, fake_claude, monk
 def test_health_shows_claude_routing(client):
     routing = client.get("/health").json()["claude_routing"]
     assert routing["extract"]["model"] == "haiku" and routing["decide"]["effort"] == "medium"
+
+
+def test_gemini_samples_default_is_three(monkeypatch):
+    from app.config import Settings
+
+    monkeypatch.delenv("GEMINI_SAMPLES", raising=False)
+    assert Settings(_env_file=None).gemini_samples == 3
