@@ -31,8 +31,12 @@ Pilih per request dengan `"provider": "gemini" | "claude"` (default: `DEFAULT_PR
 | Tahap | Kerja | Claude (default) | Gemini |
 |---|---|---|---|
 | `extract` | baca / transkrip CV (scan) | `CLAUDE_MODEL_EXTRACT=haiku`, `CLAUDE_EFFORT_EXTRACT=low` | `GEMINI_MODEL_EXTRACT` (kosong = `GEMINI_MODEL`) |
-| `decide` | skor pertanyaan + (1 sampel) penjelasan | `CLAUDE_MODEL_DECIDE` (kosong = `CLAUDE_MODEL`=sonnet) | `GEMINI_MODEL_DECIDE` |
-| `suggest` | penjelasan / saran panjang | `CLAUDE_MODEL_SUGGEST` (kosong = `CLAUDE_MODEL`) | `GEMINI_MODEL_SUGGEST` |
+| `decide` | skor pertanyaan + (1 sampel) penjelasan | `CLAUDE_MODEL_DECIDE` (kosong = `CLAUDE_MODEL`=sonnet), `CLAUDE_EFFORT_DECIDE=medium` | `GEMINI_MODEL_DECIDE` |
+| `suggest` | penjelasan / saran panjang | `CLAUDE_MODEL_SUGGEST` (kosong = `CLAUDE_MODEL`), `CLAUDE_EFFORT_SUGGEST=medium` | `GEMINI_MODEL_SUGGEST` |
+
+**Setting pribadi Claude Code tidak berpengaruh.** API memanggil `claude` dengan `--setting-sources project` (dari folder temp kosong) dan membuang env `ANTHROPIC_MODEL`, `ANTHROPIC_DEFAULT_*_MODEL`, `CLAUDE_CODE_EFFORT_LEVEL`, dll. Jadi `model: opus` / effort *xhigh* di laptop siapa pun tidak ikut terpakai; hanya `.env` repo yang menentukan.
+
+Cek di server: `GET /health` → `claude_routing`. Setiap respons analyze punya `recommendation.details.llm_calls` berisi model yang **benar-benar** menjawab (dari `modelUsage` CLI), effort, dan biaya; `model_mismatch: true` + warning di log kalau beda dengan yang diminta.
 
 Yang membuat hemat token:
 

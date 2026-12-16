@@ -7,6 +7,7 @@ Same run / run_json interface as the Antigravity client, so GeminiPipeline can u
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import json
 import logging
 import os
@@ -31,6 +32,35 @@ _SYSTEM = (
 # Token budget: the default Claude Code tool set adds ~34k input tokens to EVERY call
 # (measured with Claude Code 2.1). We only expose built-in tools a call really needs:
 # none for text prompts (~1k overhead), Read only when a scanned file is attached (~2k).
+
+
+# Environment variables that silently change which model / effort `claude` uses.
+# ANTHROPIC_DEFAULT_SONNET_MODEL=<opus id> makes `--model sonnet` run Opus.
+_ROUTING_ENV = (
+    "ANTHROPIC_MODEL",
+    "ANTHROPIC_DEFAULT_OPUS_MODEL",
+    "ANTHROPIC_DEFAULT_SONNET_MODEL",
+    "ANTHROPIC_DEFAULT_HAIKU_MODEL",
+    "ANTHROPIC_SMALL_FAST_MODEL",
+    "CLAUDE_CODE_SUBAGENT_MODEL",
+    "CLAUDE_CODE_EFFORT_LEVEL",
+    "MAX_THINKING_TOKENS",
+)
+
+# Per-request log of model calls (set by the pipeline; one list per API request)
+CALL_LOG: contextvars.ContextVar[list[dict[str, Any]] | None] = contextvars.ContextVar(
+    "claude_call_log", default=None
+)
+
+
+def _model_matches(requested: str | None, actual: list[str]) -> bool:
+    if not requested or not actual:
+        return True
+    req = requested.lower()
+    family = next((f for f in ("haiku", "sonnet", "opus") if f in req), None)
+    if family:
+        return all(family in a.lower() for a in actual)
+    return all(a.lower() == req or a.lower().startswith(req) for a in actual)
 
 
 class ClaudeCliClient:
@@ -120,6 +150,11 @@ class ClaudeCliClient:
                 "--system-prompt",
                 _SYSTEM,
                 "--no-session-persistence",
+                # Ignore the OS user's personal Claude Code settings (model, effortLevel, env
+                # aliases): routing must come from this app's .env only. cwd is an empty temp
+                # dir, so "project" loads nothing.
+                "--setting-sources",
+                "project",
                 "--strict-mcp-config",  # load no MCP servers (their tool lists cost tokens)
                 "--tools",
                 "Read" if names else "",
@@ -131,7 +166,7 @@ class ClaudeCliClient:
             if effort:
                 cmd.extend(["--effort", effort])
 
-            env = os.environ.copy()
+            env = {k: v for k, v in os.environ.items() if k not in _ROUTING_ENV}
             if self._runner is not None:
                 code, stdout, stderr = await self._runner(
                     cmd, cwd=str(tmp_path), env=env, timeout=timeout
@@ -140,6 +175,7 @@ class ClaudeCliClient:
                 code, stdout, stderr = await self._exec(
                     cmd, cwd=str(tmp_path), env=env, timeout=timeout
                 )
+            self._record_call(stage, model, effort, stdout)
 
             text, is_error = self._parse_stdout(stdout)
             if code != 0 or is_error:
@@ -204,6 +240,34 @@ class ClaudeCliClient:
         stdout = (stdout_b or b"").decode("utf-8", errors="replace")
         stderr = (stderr_b or b"").decode("utf-8", errors="replace")
         return int(proc.returncode or 0), stdout, stderr
+
+    @staticmethod
+    def _record_call(stage: str | None, model: str | None, effort: str | None, stdout: str) -> None:
+        """Log which model really answered (from `modelUsage`), not just what we asked for."""
+        try:
+            payload = json.loads((stdout or "").strip() or "{}")
+        except json.JSONDecodeError:
+            payload = {}
+        usage = payload.get("modelUsage") if isinstance(payload, dict) else None
+        actual = sorted(usage) if isinstance(usage, dict) else []
+        entry = {
+            "stage": stage,
+            "requested_model": model,
+            "effort": effort,
+            "actual_models": actual,
+            "cost_usd": round(float(payload.get("total_cost_usd") or 0), 5) if isinstance(payload, dict) else 0,
+        }
+        if not _model_matches(model, actual):
+            entry["model_mismatch"] = True
+            logger.warning(
+                "claude stage=%s asked for model %s but %s answered — check ANTHROPIC_* env / settings",
+                stage, model, actual,
+            )
+        else:
+            logger.info("claude stage=%s model=%s effort=%s actual=%s", stage, model, effort, actual)
+        log = CALL_LOG.get()
+        if log is not None:
+            log.append(entry)
 
     @staticmethod
     def _parse_stdout(stdout: str) -> tuple[str, bool]:

@@ -47,10 +47,11 @@ class Settings(BaseSettings):
     claude_model_extract: str = Field(default="haiku", alias="CLAUDE_MODEL_EXTRACT")
     claude_model_decide: str = Field(default="", alias="CLAUDE_MODEL_DECIDE")
     claude_model_suggest: str = Field(default="", alias="CLAUDE_MODEL_SUGGEST")
-    # Per-stage effort (low|medium|high|xhigh|max); empty = the CLI's default for the model
+    # Per-stage effort (low|medium|high|xhigh|max). Always sent: an empty value would fall
+    # back to the personal effort setting of whoever runs the API (e.g. xhigh).
     claude_effort_extract: str = Field(default="low", alias="CLAUDE_EFFORT_EXTRACT")
-    claude_effort_decide: str = Field(default="", alias="CLAUDE_EFFORT_DECIDE")
-    claude_effort_suggest: str = Field(default="", alias="CLAUDE_EFFORT_SUGGEST")
+    claude_effort_decide: str = Field(default="medium", alias="CLAUDE_EFFORT_DECIDE")
+    claude_effort_suggest: str = Field(default="medium", alias="CLAUDE_EFFORT_SUGGEST")
     claude_samples: int = Field(default=1, alias="CLAUDE_SAMPLES", ge=1, le=7)
     claude_timeout: float = Field(default=300.0, alias="CLAUDE_TIMEOUT")
 
@@ -74,7 +75,13 @@ class Settings(BaseSettings):
         return (staged or self.claude_model or "").strip()
 
     def claude_effort_for(self, stage: str | None) -> str:
-        return (getattr(self, f"claude_effort_{stage}", "") if stage in STAGES else "").strip()
+        staged = getattr(self, f"claude_effort_{stage}", "") if stage in STAGES else ""
+        return (staged or "medium").strip()
+
+    def claude_routing(self) -> dict[str, dict[str, str]]:
+        return {
+            s: {"model": self.claude_model_for(s), "effort": self.claude_effort_for(s)} for s in STAGES
+        }
 
     def resolved_cv_quota_file(self) -> Path:
         raw = (self.cv_quota_file or "").strip()

@@ -68,6 +68,7 @@ def compact_analysis(result: AnalyzeResponse) -> dict[str, Any]:
             "missing_skills": rec.missing_skills,
             "provider": (rec.details or {}).get("provider"),
             "agreement": cal.get("agreement"),
+            "llm_calls": (rec.details or {}).get("llm_calls"),
         }
     if result.explanation is not None:
         out["explanation"] = result.explanation.model_dump(exclude_defaults=True)

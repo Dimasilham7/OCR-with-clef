@@ -37,6 +37,7 @@ async def health() -> HealthResponse:
         claude_cli_available=get_claude_client().available(),
         default_provider=(settings.default_provider or "gemini").strip().lower(),
         cv_quota=get_cv_quota().status(),
+        claude_routing=settings.claude_routing(),
     )
 
 

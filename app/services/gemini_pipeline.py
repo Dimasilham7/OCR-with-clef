@@ -22,6 +22,7 @@ import re
 from collections import Counter
 from typing import Any
 
+from app.clients.claude_cli import CALL_LOG
 from app.clients.gemini_cli import GeminiCliClient, GeminiCliError
 from app.config import Settings, get_settings
 from app.schemas import (
@@ -583,7 +584,27 @@ class GeminiPipeline:
                 sections=[],
             )
 
-    async def analyze(
+    async def analyze(self, **kwargs: Any) -> AnalyzeResponse:
+        token = CALL_LOG.set([])
+        try:
+            result = await self._analyze(**kwargs)
+            if result.recommendation is not None and CALL_LOG.get():
+                result.recommendation.details["llm_calls"] = CALL_LOG.get()
+            return result
+        finally:
+            CALL_LOG.reset(token)
+
+    async def general(self, **kwargs: Any) -> GeneralResponse:
+        token = CALL_LOG.set([])
+        try:
+            result = await self._general(**kwargs)
+            if result.decision is not None and CALL_LOG.get():
+                result.decision.details["llm_calls"] = CALL_LOG.get()
+            return result
+        finally:
+            CALL_LOG.reset(token)
+
+    async def _analyze(
         self,
         *,
         request: AnalyzeRequest,
@@ -647,7 +668,7 @@ class GeminiPipeline:
             raw_answers={**raw_answers, "_calibration": calibration},
         )
 
-    async def general(
+    async def _general(
         self,
         *,
         request: GeneralRequest,

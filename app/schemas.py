@@ -130,6 +130,7 @@ class HealthResponse(BaseModel):
     claude_cli_available: bool = False
     default_provider: str = "gemini"
     cv_quota: dict[str, Any] | None = None
+    claude_routing: dict[str, dict[str, str]] | None = None
 
 
 class GeneralRequest(BaseModel):

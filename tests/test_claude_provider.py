@@ -113,3 +113,56 @@ def test_claude_error_result_raises():
 def test_health_reports_claude(client):
     body = client.get("/health").json()
     assert "claude_cli_available" in body
+
+
+def test_personal_settings_cannot_change_model_or_effort(client, fake_claude, monkeypatch):
+    """A colleague's machine with Opus / xhigh configured must still get the .env routing."""
+    monkeypatch.setenv("ANTHROPIC_DEFAULT_SONNET_MODEL", "claude-opus-5-5")  # remaps `sonnet` -> Opus
+    monkeypatch.setenv("CLAUDE_CODE_EFFORT_LEVEL", "xhigh")
+    envs: list[dict] = []
+    original = fake_claude._runner
+
+    async def runner(cmd, cwd, env, timeout):
+        envs.append(env)
+        return await original(cmd, cwd, env, timeout)
+
+    monkeypatch.setattr(fake_claude, "_runner", runner)
+    resp = client.post("/api/v1/recommend", json={"text": "Python dev", "requirements": ["Python"],
+                                                  "provider": "claude", "explain": True})
+    assert resp.status_code == 200, resp.text
+    efforts = {}
+    for cmd in fake_claude.calls:
+        assert cmd[cmd.index("--setting-sources") + 1] == "project"  # skip user settings
+        efforts[cmd[cmd.index("--model") + 1]] = cmd[cmd.index("--effort") + 1]
+    assert efforts == {"haiku": "low", "sonnet": "medium"}
+    for env in envs:
+        assert "ANTHROPIC_DEFAULT_SONNET_MODEL" not in env and "CLAUDE_CODE_EFFORT_LEVEL" not in env
+
+
+def test_empty_effort_in_env_file_still_medium(monkeypatch):
+    from app.config import Settings
+
+    s = Settings(CLAUDE_EFFORT_DECIDE="", CLAUDE_EFFORT_SUGGEST="")
+    assert s.claude_effort_for("decide") == "medium" and s.claude_effort_for("suggest") == "medium"
+    assert s.claude_routing()["extract"] == {"model": "haiku", "effort": "low"}
+
+
+def test_actual_model_is_reported_and_mismatch_flagged(client, fake_claude, monkeypatch):
+    async def runner(cmd, cwd, env, timeout):
+        fake_claude.calls.append(list(cmd))
+        from tests.conftest import _decide
+        return 0, json.dumps({"type": "result", "is_error": False, "result": json.dumps(_decide()),
+                              "total_cost_usd": 0.5, "modelUsage": {"claude-opus-5-5": {}}}), ""
+
+    monkeypatch.setattr(fake_claude, "_runner", runner)
+    resp = client.post("/api/v1/recommend", json={"text": "Python dev", "requirements": ["Python"],
+                                                  "provider": "claude", "explain": False,
+                                                  "extract_fields": False})
+    calls = resp.json()["recommendation"]["details"]["llm_calls"]
+    assert calls == [{"stage": "decide", "requested_model": "sonnet", "effort": "medium",
+                      "actual_models": ["claude-opus-5-5"], "cost_usd": 0.5, "model_mismatch": True}]
+
+
+def test_health_shows_claude_routing(client):
+    routing = client.get("/health").json()["claude_routing"]
+    assert routing["extract"]["model"] == "haiku" and routing["decide"]["effort"] == "medium"
