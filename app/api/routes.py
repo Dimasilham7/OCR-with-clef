@@ -38,6 +38,7 @@ async def health() -> HealthResponse:
         default_provider=(settings.default_provider or "gemini").strip().lower(),
         cv_quota=get_cv_quota().status(),
         claude_routing=settings.claude_routing(),
+        gemini_routing=settings.gemini_routing(),
     )
 
 

@@ -116,6 +116,8 @@ class AntigravityCliClient:
             ]
             if model:
                 cmd.extend(["--model", model])
+            # Always pass effort: otherwise agy's own (personal) default applies
+            cmd.extend(["--effort", self.settings.gemini_effort_for(stage)])
 
             env = os.environ.copy()
             # Ensure we do NOT fall into API-key provider mode accidentally

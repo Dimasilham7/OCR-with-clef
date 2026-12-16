@@ -46,6 +46,9 @@ from app.schemas import AnalyzeRequest, AnalyzeResponse, GeneralRequest, TaskTyp
 mcp = _Server("ocr-clef")
 
 
+# provider "" = DEFAULT_PROVIDER from .env (resolve_provider handles it)
+
+
 def _read_file(path: str) -> tuple[str, bytes]:
     p = Path(path).expanduser().resolve()
     if not p.exists() or not p.is_file():
@@ -85,7 +88,7 @@ def compact_analysis(result: AnalyzeResponse) -> dict[str, Any]:
 @mcp.tool()
 async def ocr_document(
     path: str,
-    provider: str = "gemini",
+    provider: str = "",
     document_type_hint: str = "auto",
 ) -> dict[str, Any]:
     """Extract structured fields + readable text from a document file (PDF/image)."""
@@ -110,7 +113,7 @@ async def analyze_cv(
     context: str = "",
     target_roles: list[str] | None = None,
     task: str = "auto",
-    provider: str = "gemini",
+    provider: str = "",
     threshold: float = 0.6,
     explain: bool = True,
     lang: str = "id",
@@ -167,7 +170,7 @@ async def general_suggest(
     options: list[str] | None = None,
     checklist: list[str] | None = None,
     output_style: str = "suggestion",
-    provider: str = "gemini",
+    provider: str = "",
     lang: str = "id",
     instruction: str = "",
     max_tokens: int = 2048,

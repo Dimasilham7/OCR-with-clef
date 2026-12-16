@@ -131,6 +131,7 @@ class HealthResponse(BaseModel):
     default_provider: str = "gemini"
     cv_quota: dict[str, Any] | None = None
     claude_routing: dict[str, dict[str, str]] | None = None
+    gemini_routing: dict[str, dict[str, str]] | None = None
 
 
 class GeneralRequest(BaseModel):

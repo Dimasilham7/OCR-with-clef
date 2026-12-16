@@ -30,9 +30,11 @@ Pilih per request dengan `"provider": "gemini" | "claude"` (default: `DEFAULT_PR
 
 | Tahap | Kerja | Claude (default) | Gemini |
 |---|---|---|---|
-| `extract` | baca / transkrip CV (scan) | `CLAUDE_MODEL_EXTRACT=haiku`, `CLAUDE_EFFORT_EXTRACT=low` | `GEMINI_MODEL_EXTRACT` (kosong = `GEMINI_MODEL`) |
-| `decide` | skor pertanyaan + (1 sampel) penjelasan | `CLAUDE_MODEL_DECIDE` (kosong = `CLAUDE_MODEL`=sonnet), `CLAUDE_EFFORT_DECIDE=medium` | `GEMINI_MODEL_DECIDE` |
-| `suggest` | penjelasan / saran panjang | `CLAUDE_MODEL_SUGGEST` (kosong = `CLAUDE_MODEL`), `CLAUDE_EFFORT_SUGGEST=medium` | `GEMINI_MODEL_SUGGEST` |
+| `extract` | baca / transkrip CV (scan) | `CLAUDE_MODEL_EXTRACT=haiku`, `CLAUDE_EFFORT_EXTRACT=low` | `GEMINI_MODEL_EXTRACT=gemini-4-hydrogen-low`, effort low |
+| `decide` | skor pertanyaan + (1 sampel) penjelasan | `CLAUDE_MODEL_DECIDE` (kosong = `CLAUDE_MODEL`=sonnet), `CLAUDE_EFFORT_DECIDE=medium` | `GEMINI_MODEL_DECIDE=gemini-4-hydrogen-medium`, effort medium |
+| `suggest` | penjelasan / saran panjang | `CLAUDE_MODEL_SUGGEST` (kosong = `CLAUDE_MODEL`), `CLAUDE_EFFORT_SUGGEST=medium` | `GEMINI_MODEL_SUGGEST=gemini-4-hydrogen-medium`, effort medium |
+
+Default per tahap **menang atas** `CLAUDE_MODEL` / `GEMINI_MODEL` (keduanya hanya cadangan untuk tahap yang dikosongkan). Jadi `.env` lama dengan `GEMINI_MODEL=...-xhigh` atau `CLAUDE_MODEL=opus` tidak lagi membuat semua tahap XHigh/Opus.
 
 **Setting pribadi Claude Code tidak berpengaruh.** API memanggil `claude` dengan `--setting-sources project` (dari folder temp kosong) dan membuang env `ANTHROPIC_MODEL`, `ANTHROPIC_DEFAULT_*_MODEL`, `CLAUDE_CODE_EFFORT_LEVEL`, dll. Jadi `model: opus` / effort *xhigh* di laptop siapa pun tidak ikut terpakai; hanya `.env` repo yang menentukan.
 
@@ -49,6 +51,62 @@ Yang membuat hemat token:
 7. Hasil tool MCP ringkas secara default (tanpa teks CV & raw answers) karena masuk ke konteks Claude pemanggil; `verbose=true` untuk lengkap.
 
 Alur HCA bridge per CV PDF (Claude): **1 panggilan Sonnet** (sebelumnya 3 panggilan Sonnet, masing-masing +34k token overhead).
+
+## Hasil tes (16 Des 2026)
+
+Semua tes memakai CV **sintetis** (bukan data kandidat asli) dan `claude` CLI asli (Claude Code 2.1.332). Model yang dicatat diambil dari `modelUsage` laporan CLI, yaitu model yang **benar-benar** menjawab.
+
+### 1. Biaya per CV, sebelum vs sesudah (1 CV PDF, 8 requirement, alur bridge)
+
+| | Sebelum (`4143710`) | Sesudah |
+|---|---|---|
+| Panggilan model | 3 × Sonnet | 1 × Sonnet |
+| Input token | ~118.000 | 2.902 |
+| Biaya | $0,233 | $0,020 |
+| Waktu | 51 dtk | 10 dtk |
+| Penjelasan gaps/risks/evidence | selalu kosong | terisi |
+
+CV hasil scan (PNG): Haiku/low membaca ($0,0009), lalu Sonnet/medium menilai. Total $0,021.
+
+### 2. Setting pribadi Claude Code tidak bisa mengubah model/effort
+
+Simulasi laptop rekan: folder config terpisah (`CLAUDE_CONFIG_DIR`) dengan `settings.json` berisi `model: opus`, `effortLevel: xhigh`, dan blok `env` `ANTHROPIC_DEFAULT_SONNET_MODEL=<opus>`.
+
+| Pemanggilan | Model yang menjawab |
+|---|---|
+| `claude -p` tanpa flag | **Opus** (simulasi terbukti berlaku) |
+| Flag lama: `--model sonnet` | **Opus** (alias `sonnet` diarahkan ke Opus oleh setting pribadi) |
+| Flag sekarang: `--setting-sources project --model sonnet --effort medium` | **Sonnet** |
+| Tool MCP `analyze_cv` tanpa `provider` (`DEFAULT_PROVIDER=claude`) | **Sonnet**, effort medium, $0,015 |
+
+Debug log CLI: dengan flag lama, env dari `settings.json` pribadi (`CLAUDE_CODE_EFFORT_LEVEL`, `ANTHROPIC_DEFAULT_*_MODEL`) ikut dimuat. Dengan flag sekarang, setting pribadi tidak dimuat sama sekali, jadi effort hanya dari `--effort` yang dikirim aplikasi. CLI tidak mencetak nilai effort akhirnya, jadi ini bukti tidak langsung.
+
+Env var di proses API (`ANTHROPIC_DEFAULT_SONNET_MODEL=<opus>`, `CLAUDE_CODE_EFFORT_LEVEL=xhigh`) juga diuji lewat uvicorn sungguhan: tetap Haiku/low (baca) dan Sonnet/medium (skor).
+
+### 3. Gemini: penyebab "xhigh" setelah `git pull`
+
+`.env` lama berisi `GEMINI_MODEL=gemini-4-hydrogen-xhigh`, `DEFAULT_PROVIDER=gemini`, dan tool MCP dulu default ke `provider="gemini"`. `.env` tidak ikut `git pull`, jadi semua tahap tetap XHigh. Sekarang default per tahap (low untuk baca, medium untuk skor/saran) **menang atas** `GEMINI_MODEL`, `--effort` selalu dikirim ke `agy`, dan tool MCP mengikuti `DEFAULT_PROVIDER`. Ini diuji dengan unit test (urutan argumen `agy`). Panggilan `agy` live belum dijalankan dalam tes ini.
+
+### 4. HCA bridge end-to-end
+
+`bridge.py` dijalankan apa adanya pada salinan struktur volume Joget di folder temp, dengan API uvicorn sungguhan (Claude) dan `CV_DAILY_LIMIT=1`. Perintah shell aslinya (`find`, `mv`, `tee`, `cat`, `rm`) dipakai; hanya awalan `sudo -n` yang dibuang (Windows).
+
+| Langkah | Hasil |
+|---|---|
+| Cron run 1 (2 job antre, sisa kuota 1) | hanya 1 job di-claim. `cand_a` selesai: skor 73, 4 kriteria, gaps/next_steps/evidence terisi, Sonnet/medium |
+| Cron run 2 (kuota habis) | tidak ada claim, `cand_b` tetap di `queue/`, log "quota reached" sekali |
+| Cek kuota gagal → bridge tetap claim → API 429 | job dikembalikan ke `queue/`, tidak masuk `failed/` |
+
+**Belum diuji:** bridge di server Joget asli (mesin pengujian tidak punya akses SSH ke server itu). Jalankan di server setelah `git pull` + restart uvicorn:
+
+```bash
+curl -s http://127.0.0.1:8000/health   # cek claude_routing / gemini_routing / cv_quota
+python3 hca_bridge/bridge.py --check   # baca-saja: isi folder queue + health API
+```
+
+### 5. Unit test
+
+`pytest`: **64 lulus**.
 
 ## Setup
 

@@ -32,10 +32,14 @@ class Settings(BaseSettings):
     antigravity_cli_path: str = Field(default="agy", alias="ANTIGRAVITY_CLI_PATH")
     gemini_cli_path: str = Field(default="gemini", alias="GEMINI_CLI_PATH")
     gemini_model: str = Field(default="", alias="GEMINI_MODEL")
-    # Per-stage Gemini models; empty = GEMINI_MODEL
-    gemini_model_extract: str = Field(default="", alias="GEMINI_MODEL_EXTRACT")
-    gemini_model_decide: str = Field(default="", alias="GEMINI_MODEL_DECIDE")
-    gemini_model_suggest: str = Field(default="", alias="GEMINI_MODEL_SUGGEST")
+    # Per-stage Gemini models. These win over GEMINI_MODEL (only a fallback for an empty
+    # stage), so an old .env with GEMINI_MODEL=...-xhigh no longer runs every step at XHigh.
+    gemini_model_extract: str = Field(default="gemini-4-hydrogen-low", alias="GEMINI_MODEL_EXTRACT")
+    gemini_model_decide: str = Field(default="gemini-4-hydrogen-medium", alias="GEMINI_MODEL_DECIDE")
+    gemini_model_suggest: str = Field(default="gemini-4-hydrogen-medium", alias="GEMINI_MODEL_SUGGEST")
+    gemini_effort_extract: str = Field(default="low", alias="GEMINI_EFFORT_EXTRACT")
+    gemini_effort_decide: str = Field(default="medium", alias="GEMINI_EFFORT_DECIDE")
+    gemini_effort_suggest: str = Field(default="medium", alias="GEMINI_EFFORT_SUGGEST")
     gemini_samples: int = Field(default=5, alias="GEMINI_SAMPLES", ge=1, le=7)
     gemini_timeout: float = Field(default=180.0, alias="GEMINI_TIMEOUT")
     google_cloud_project: str = Field(default="", alias="GOOGLE_CLOUD_PROJECT")
@@ -45,8 +49,10 @@ class Settings(BaseSettings):
     claude_model: str = Field(default="sonnet", alias="CLAUDE_MODEL")
     # Per-stage routing: reading a CV is cheap work (Haiku); scoring + advice use CLAUDE_MODEL.
     claude_model_extract: str = Field(default="haiku", alias="CLAUDE_MODEL_EXTRACT")
-    claude_model_decide: str = Field(default="", alias="CLAUDE_MODEL_DECIDE")
-    claude_model_suggest: str = Field(default="", alias="CLAUDE_MODEL_SUGGEST")
+    # Explicit defaults: CLAUDE_MODEL is only a fallback for an empty stage, so an old .env
+    # with CLAUDE_MODEL=opus does not silently move scoring/advice to Opus.
+    claude_model_decide: str = Field(default="sonnet", alias="CLAUDE_MODEL_DECIDE")
+    claude_model_suggest: str = Field(default="sonnet", alias="CLAUDE_MODEL_SUGGEST")
     # Per-stage effort (low|medium|high|xhigh|max). Always sent: an empty value would fall
     # back to the personal effort setting of whoever runs the API (e.g. xhigh).
     claude_effort_extract: str = Field(default="low", alias="CLAUDE_EFFORT_EXTRACT")
@@ -69,6 +75,15 @@ class Settings(BaseSettings):
     def gemini_model_for(self, stage: str | None) -> str:
         staged = getattr(self, f"gemini_model_{stage}", "") if stage in STAGES else ""
         return (staged or self.gemini_model or "").strip()
+
+    def gemini_effort_for(self, stage: str | None) -> str:
+        staged = getattr(self, f"gemini_effort_{stage}", "") if stage in STAGES else ""
+        return (staged or "medium").strip()
+
+    def gemini_routing(self) -> dict[str, dict[str, str]]:
+        return {
+            s: {"model": self.gemini_model_for(s), "effort": self.gemini_effort_for(s)} for s in STAGES
+        }
 
     def claude_model_for(self, stage: str | None) -> str:
         staged = getattr(self, f"claude_model_{stage}", "") if stage in STAGES else ""

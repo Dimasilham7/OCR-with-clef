@@ -77,8 +77,58 @@ def test_settings_stage_models():
     assert s.claude_model_for("extract") == "haiku"
     assert s.claude_model_for("decide") == "sonnet"
     assert s.claude_model_for("suggest") == "sonnet"
-    g = Settings(GEMINI_MODEL="g-xhigh", GEMINI_MODEL_EXTRACT="g-low")
-    assert g.gemini_model_for("extract") == "g-low" and g.gemini_model_for("decide") == "g-xhigh"
+    g = Settings(GEMINI_MODEL="g-xhigh", GEMINI_MODEL_DECIDE="")
+    assert g.gemini_model_for("decide") == "g-xhigh"  # GEMINI_MODEL = fallback for an empty stage
+
+
+def test_old_env_file_with_xhigh_or_opus_no_longer_wins():
+    """A colleague's pre-existing .env (GEMINI_MODEL=...xhigh, CLAUDE_MODEL=opus) after git pull."""
+    from app.config import Settings
+
+    s = Settings(GEMINI_MODEL="gemini-4-hydrogen-xhigh", CLAUDE_MODEL="opus")
+    assert s.gemini_routing() == {
+        "extract": {"model": "gemini-4-hydrogen-low", "effort": "low"},
+        "decide": {"model": "gemini-4-hydrogen-medium", "effort": "medium"},
+        "suggest": {"model": "gemini-4-hydrogen-medium", "effort": "medium"},
+    }
+    assert s.claude_routing() == {
+        "extract": {"model": "haiku", "effort": "low"},
+        "decide": {"model": "sonnet", "effort": "medium"},
+        "suggest": {"model": "sonnet", "effort": "medium"},
+    }
+
+
+def test_agy_gets_model_and_effort_per_stage():
+    from app.clients.antigravity_cli import AntigravityCliClient
+    from app.config import Settings
+
+    seen: list[list[str]] = []
+
+    async def runner(cmd, cwd, env, timeout):
+        seen.append(cmd)
+        return 0, json.dumps({"response": "{}"}), ""
+
+    c = AntigravityCliClient(Settings(GEMINI_MODEL="gemini-4-hydrogen-xhigh"), runner=runner)
+    asyncio.run(c.run_json("x", stage="extract"))
+    asyncio.run(c.run_json("x", stage="decide"))
+    pairs = [(cmd[cmd.index("--model") + 1], cmd[cmd.index("--effort") + 1]) for cmd in seen]
+    assert pairs == [("gemini-4-hydrogen-low", "low"), ("gemini-4-hydrogen-medium", "medium")]
+
+
+def test_mcp_tools_follow_default_provider(monkeypatch):
+    import inspect
+
+    from app.api.deps import resolve_provider
+    from mcp_server import server
+
+    for tool in (server.analyze_cv, server.ocr_document, server.general_suggest):
+        fn = getattr(tool, "fn", tool)
+        assert inspect.signature(fn).parameters["provider"].default == ""
+    monkeypatch.setenv("DEFAULT_PROVIDER", "claude")
+    from app.api.deps import reset_singletons
+
+    reset_singletons()
+    assert resolve_provider("").value == "claude"
 
 
 def test_analyze_scan_attaches_file_for_claude(client, fake_claude, sample_png_bytes):
